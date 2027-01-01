@@ -1,10 +1,11 @@
-import { GPSTracker, toFix, toDistance, fromDistance, toSpeed, distanceBetween, TRACKING } from "./tracker.js?v=aaa6b47f84c0106e";
-import { activeVehicle, addVehicle, averageG, averageSpeed, emptyState, exportData, importData, loadState, makeVehicle, recordMotion, recordSample, resetStats, saveState, selectVehicle, STAT_KEYS, STORAGE_KEY, DEFAULT_UNIT, updateVehicle } from "./store.js?v=aaa6b47f84c0106e";
-import { lookupRoadArea, matchRoad, ROAD_AREA_RADIUS, LOOKUP_INTERVAL_MS, parseSpeedLimit, parseSpeedLimitMps, roadStillCurrent, speedSeverity } from "./road.js?v=aaa6b47f84c0106e";
+import { GPSTracker, toFix, toDistance, fromDistance, toSpeed, distanceBetween, TRACKING } from "./tracker.js?v=83eda8a5409543fb";
+import { activeVehicle, addVehicle, averageG, averageSpeed, emptyState, exportData, importData, loadState, makeVehicle, recordMotion, recordSample, resetStats, saveState, selectVehicle, STAT_KEYS, STORAGE_KEY, DEFAULT_UNIT, updateVehicle } from "./store.js?v=83eda8a5409543fb";
+import { lookupRoadArea, matchRoad, ROAD_AREA_RADIUS, LOOKUP_INTERVAL_MS, parseSpeedLimit, parseSpeedLimitMps, roadStillCurrent, speedSeverity } from "./road.js?v=83eda8a5409543fb";
 
-import { emptyReminder, localDate, validateReminder, reminderStatus } from "./maintenance.js?v=aaa6b47f84c0106e";
-import { drawMiniMap } from "./minimap.js?v=aaa6b47f84c0106e";
-import { MotionTracker } from "./motion.js?v=aaa6b47f84c0106e";
+import { emptyReminder, localDate, validateReminder, reminderStatus } from "./maintenance.js?v=83eda8a5409543fb";
+import { drawMiniMap } from "./minimap.js?v=83eda8a5409543fb";
+import { MotionTracker } from "./motion.js?v=83eda8a5409543fb";
+import { viewportDimensions } from "./viewport.js?v=83eda8a5409543fb";
 
 const $ = id => document.getElementById(id);
 const tracker = new GPSTracker();
@@ -94,7 +95,7 @@ function renderRoad() {
   $("road-inline").hidden = !state.roadLookup;
   $("limit-readout").hidden = !state.roadLookup;
   $("road-attribution").hidden = !state.roadLookup;
-  let status = !state.roadLookup ? "disabled" : !navigator.onLine ? "offline" : roadStatus;
+  let status = !state.roadLookup ? "disabled" : !navigator.onLine ? "offline" : roadStatus === "disabled" ? "waiting" : roadStatus;
   let limit = status === "available" ? parseSpeedLimit(road?.limit, selectedUnit()) : null;
   let roadName = status === "available" ? road?.name : null;
   const labels = { disabled: "DISABLED", offline: "OFFLINE", waiting: "WAITING FOR GPS", loading: "LOOKING UP", available: "MAP ESTIMATE", unknown: "NO MATCH", error: "UNAVAILABLE" };
@@ -128,6 +129,7 @@ function render() {
   const v = activeVehicle(state);
   setTheme(state.theme);
   $("vehicle-name").textContent = v ? v.name : "Select vehicle";
+  $("vehicle-name").title = v?.name ?? "Select vehicle";
   renderMaintenance(v); renderMotion();
   $("speed-display-unit").textContent = speedUnit();
   $("distance-unit").textContent = selectedUnit().toUpperCase();
@@ -534,7 +536,33 @@ $("app").addEventListener("pointerup",e=>{
   if(Math.abs(dx)>45&&Math.abs(dx)>Math.abs(dy)*1.35)goView(viewIndex+Math.sign(dx));
 });
 $("app").addEventListener("pointercancel",()=>{swipeStart=null;});
-window.addEventListener("resize",()=>{pager.scrollTo({left:viewIndex*pager.clientWidth,behavior:"instant"});render();});
+// Size the actual instrument cluster to the visible browser viewport. The
+// toolbar and keyboard may change visualViewport without a window resize.
+// Keep the current trip selected after all geometry changes.
+let viewportFrame = 0;
+function fitViewport() {
+  const dimensions = viewportDimensions(document.documentElement.clientWidth || window.innerWidth, window.innerHeight, window.visualViewport);
+  if (!dimensions) return false; // Respect user pinch zoom.
+  const root = document.documentElement;
+  root.style.setProperty("--viewport-width", dimensions.width + "px");
+  root.style.setProperty("--viewport-height", dimensions.height + "px");
+  root.dataset.compact = String(dimensions.height < 740);
+  return true;
+}
+function scheduleViewportFit() {
+  if (viewportFrame) cancelAnimationFrame(viewportFrame);
+  viewportFrame = requestAnimationFrame(() => {
+    viewportFrame = 0;
+    if (!fitViewport()) return;
+    pager.scrollTo({left:viewIndex*pager.clientWidth,behavior:"instant"});
+    render();
+  });
+}
+fitViewport();
+window.addEventListener("resize", scheduleViewportFit, {passive:true});
+window.visualViewport?.addEventListener("resize", scheduleViewportFit, {passive:true});
+window.addEventListener("orientationchange", scheduleViewportFit, {passive:true});
+window.addEventListener("pageshow", scheduleViewportFit, {passive:true});
 indicateView(0);
 playPowerOn();
 const release = document.querySelector('meta[name="fwd-release"]')?.content || "dev-v1";

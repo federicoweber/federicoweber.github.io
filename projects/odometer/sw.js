@@ -1,10 +1,10 @@
 // Static app shell only. Do not cache road data or GPS coordinates.
-const REVISION = "aaa6b47f84c0106e";
+const REVISION = "83eda8a5409543fb";
 const CACHE_PREFIX = "fwd-odometer:" + self.registration.scope + ":";
 const CACHE = CACHE_PREFIX + REVISION;
 const versioned = path => new URL(path + (REVISION === "dev-v1" ? "" : "?v=" + REVISION), self.registration.scope).href;
 const SHELL = new URL("./index.html", self.registration.scope).href;
-const FILES = [SHELL, ...["./style.css","./main.js","./tracker.js","./store.js","./road.js","./minimap.js","./maintenance.js","./motion.js","./assets/fonts/FX300-Angular.ttf"].map(versioned),
+const FILES = [SHELL, ...["./style.css","./main.js","./tracker.js","./store.js","./road.js","./minimap.js","./maintenance.js","./motion.js","./viewport.js","./assets/fonts/FX300-Angular.ttf"].map(versioned),
   ...["./manifest.webmanifest","./assets/icon-192.png","./assets/icon-512.png","./assets/icon-maskable.png"].map(path => new URL(path,self.registration.scope).href)];
 self.addEventListener("install", event => {
   event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(FILES.map(url => new Request(url,{cache:"reload"})))).then(() => self.skipWaiting()));
