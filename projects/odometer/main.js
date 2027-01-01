@@ -516,6 +516,7 @@ function indicateView(index) {
   viewIndex=Math.max(0,Math.min(viewNames.length-1,index));
   $("page-label").textContent=viewNames[viewIndex];
   document.querySelectorAll(".page-dots i").forEach((dot,i)=>dot.classList.toggle("active",i===viewIndex));
+  Array.from(pager.children).forEach((page,i)=>{page.inert=i!==viewIndex;page.setAttribute("aria-hidden",String(i!==viewIndex));});
 }
 function goView(index) {
   index=Math.max(0,Math.min(viewNames.length-1,index));
@@ -535,6 +536,7 @@ const speedPanel=document.querySelector(".speed-panel");
 speedPanel.addEventListener("touchstart",e=>{if(e.touches.length===1&&!e.target.closest("button,a"))speedTouch={x:e.touches[0].clientX,y:e.touches[0].clientY};},{passive:true});
 speedPanel.addEventListener("touchend",e=>{if(!speedTouch||!e.changedTouches.length)return;const dx=speedTouch.x-e.changedTouches[0].clientX,dy=speedTouch.y-e.changedTouches[0].clientY;speedTouch=null;if(Math.abs(dx)>55&&Math.abs(dx)>Math.abs(dy)*1.4)goView(viewIndex+Math.sign(dx));},{passive:true});
 window.addEventListener("resize",()=>{pager.scrollTo({left:viewIndex*pager.clientWidth,behavior:"instant"});});
+indicateView(0);
 playPowerOn();
 if ("serviceWorker" in navigator && isSecureContext) {
   navigator.serviceWorker.register(new URL("./sw.js", import.meta.url)).catch(() => showNotice("Offline cache unavailable. Use HTTPS or localhost and allow browser storage."));

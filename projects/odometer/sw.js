@@ -1,6 +1,6 @@
 // Only this app's shell is cached, never GPS fixes or third-party road calls.
 // The deployment build replaces the cache revision with a content hash.
-const REVISION = "6bfaef1f3780d28c";
+const REVISION = "865d8c878d14308c";
 const CACHE_PREFIX = "fwd-odometer:" + self.registration.scope + ":";
 const CACHE = CACHE_PREFIX + REVISION;
 const FILES = ["./", "./index.html", "./style.css", "./main.js", "./tracker.js", "./store.js", "./road.js", "./maintenance.js", "./motion.js", "./manifest.webmanifest", "./assets/icon-192.png", "./assets/icon-512.png", "./assets/icon-maskable.png"].map(path => new URL(path, self.registration.scope).href);
