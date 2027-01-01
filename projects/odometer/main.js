@@ -3,6 +3,7 @@ import { activeVehicle, addVehicle, averageG, averageSpeed, emptyState, exportDa
 import { lookupRoadArea, matchRoad, ROAD_AREA_RADIUS, LOOKUP_INTERVAL_MS, parseSpeedLimit, parseSpeedLimitMps, roadStillCurrent, speedSeverity } from "./road.js";
 
 import { emptyReminder, localDate, validateReminder, reminderStatus } from "./maintenance.js";
+import { drawMiniMap } from "./minimap.js";
 import { MotionTracker } from "./motion.js";
 
 const $ = id => document.getElementById(id);
@@ -13,7 +14,7 @@ let motionBatch = {gSampleMs:0,gIntegral:0,peakG:0};
 let maintenanceVehicleId = null;
 let state = emptyState(), storageBlocked = false;
 let watchId = null, tracking = false, generation = 0, lastFix = null, lastGoodAt = 0, speed = null;
-let gpsStatus = "standby", gpsDetail = "Add a vehicle to begin.";
+let gpsStatus = "standby", gpsDetail = "Add a vehicle from the menu to begin.";
 let road = null, roadArea = null, roadFix = null, roadTime = 0, roadStatus = "disabled", pendingRoad = null, requestedAt = 0;
 let wakeLock = null, deferredInstall = null, editingId = null;
 let confirmCallback = null;
@@ -25,14 +26,15 @@ if (activeVehicle(state)) gpsDetail = "Ready to track. Start GPS when you are re
 const segments = Array.from({ length: 32 }, () => {
   const el = document.createElement("i"); el.style.setProperty("--i", $("segments").children.length); $("segments").append(el); return el;
 });
-const speedUnit = () => state.unit === "mi" ? "mph" : "km/h";
-const formatDistance = meters => toDistance(meters, state.unit).toLocaleString(undefined, { minimumFractionDigits: 1, maximumFractionDigits: 1 });
-const formatInput = meters => String(Number(toDistance(meters, state.unit).toFixed(6)));
+const selectedUnit = () => activeVehicle(state)?.unit ?? "km";
+const speedUnit = () => selectedUnit() === "mi" ? "mph" : "km/h";
+const formatDistance = (meters, unit = selectedUnit()) => toDistance(meters, unit).toLocaleString(undefined, { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+const formatInput = meters => String(Number(toDistance(meters, selectedUnit()).toFixed(6)));
 const formatTime = ms => {
   const sec = Math.floor(ms / 1000);
   return [Math.floor(sec / 3600), Math.floor(sec / 60) % 60, sec % 60].map(n => String(n).padStart(2, "0")).join(":");
 };
-const formatSpeed = mps => mps === null ? "—" : String(Math.round(toSpeed(mps, state.unit)));
+const formatSpeed = mps => mps === null ? "—" : String(Math.round(toSpeed(mps, selectedUnit())));
 function renderStats(vehicle) {
   for (const key of STAT_KEYS) {
     const stats = vehicle?.[key];
@@ -45,7 +47,7 @@ function renderStats(vehicle) {
     $(key + "-g-peak").textContent = stats?.peakG == null ? "—" : stats.peakG.toFixed(2);
     $("reset-" + key).disabled = !stats || storageBlocked || (stats.distanceMeters === 0 && stats.drivingMs === 0 && stats.topSpeedMps === null && stats.peakG === null);
   }
-  document.querySelectorAll(".stat-distance-unit").forEach(el => el.textContent = state.unit);
+  document.querySelectorAll(".stat-distance-unit").forEach(el => el.textContent = selectedUnit());
   document.querySelectorAll(".stat-speed-unit").forEach(el => el.textContent = speedUnit());
 }
 
@@ -73,7 +75,7 @@ function setTheme(theme = "system") {
   document.documentElement.dataset.theme = dark ? "dark" : "light";
   document.querySelector('meta[name="theme-color"]').content = dark ? "#25241f" : "#6e6a63";
 }
-const onThemeChange = () => { if (!state.theme || state.theme === "system") setTheme(); };
+const onThemeChange = () => { if (!state.theme || state.theme === "system") render(); };
 if (systemTheme.addEventListener) systemTheme.addEventListener("change",onThemeChange);
 else systemTheme.addListener(onThemeChange);
 function renderStatus() {
@@ -88,18 +90,17 @@ function renderStatus() {
   document.querySelector(".signal-symbol").classList.toggle("locked", gpsStatus === "locked");
 }
 function renderRoad() {
-  const unit = speedUnit();
-  $("limit-unit").textContent = unit;
   $("road-enable").hidden = state.roadLookup;
   $("road-inline").hidden = !state.roadLookup;
   $("limit-readout").hidden = !state.roadLookup;
   $("road-attribution").hidden = !state.roadLookup;
   let status = !state.roadLookup ? "disabled" : !navigator.onLine ? "offline" : roadStatus;
-  let limit = status === "available" ? parseSpeedLimit(road?.limit, state.unit) : null;
+  let limit = status === "available" ? parseSpeedLimit(road?.limit, selectedUnit()) : null;
   let roadName = status === "available" ? road?.name : null;
   const labels = { disabled: "DISABLED", offline: "OFFLINE", waiting: "WAITING FOR GPS", loading: "LOOKING UP", available: "MAP ESTIMATE", unknown: "NO MATCH", error: "UNAVAILABLE" };
   $("road-status").textContent = labels[status] || "WAITING FOR GPS";
   $("road-limit").textContent = limit ?? "—";
+  $("limit-readout").setAttribute("aria-label", limit === null ? "Mapped speed limit unavailable" : "Mapped speed limit " + limit + " " + speedUnit());
   $("road-name").textContent = roadName || "—";
   $("road-detail").textContent = {
     disabled: "Optional online lookup", offline: "GPS tracking still works offline",
@@ -116,7 +117,7 @@ function renderMaintenance(vehicle) {
   if (!status) return;
   badge.classList.toggle("due", status.due);
   const labels = [];
-  if (status.remainingMeters !== null) labels.push(formatDistance(Math.abs(status.remainingMeters)) + " " + state.unit + (status.remainingMeters <= 0 ? " overdue" : " remaining"));
+  if (status.remainingMeters !== null) labels.push(formatDistance(Math.abs(status.remainingMeters)) + " " + selectedUnit() + (status.remainingMeters <= 0 ? " overdue" : " remaining"));
   if (status.remainingDays !== null) labels.push(Math.abs(status.remainingDays) + " d" + (status.remainingDays <= 0 ? " overdue" : " remaining"));
   badge.textContent = (status.due ? "SERVICE DUE · " : "SERVICE · ") + labels.join(" / ");
 }
@@ -128,24 +129,24 @@ function render() {
   setTheme(state.theme);
   $("vehicle-name").textContent = v ? v.name : "Select vehicle";
   renderMaintenance(v); renderMotion();
-  $("speed-unit").textContent = speedUnit().toUpperCase();
   $("speed-display-unit").textContent = speedUnit();
-  $("distance-unit").textContent = state.unit.toUpperCase();
-  $("units-highlight").textContent = state.unit.toUpperCase();
-  $("units-button").setAttribute("aria-label", "Switch distance units to " + (state.unit === "km" ? "miles" : "kilometers"));
+  $("distance-unit").textContent = selectedUnit().toUpperCase();
   $("odometer-value").textContent = v ? formatDistance(v.startMeters + v.trackedMeters) : "—";
   $("odometer-value").style.setProperty("--digits", Math.max(5,$("odometer-value").textContent.length));
   $("odometer-detail").textContent = v ? formatDistance(v.startMeters) + " baseline · +" + formatDistance(v.trackedMeters) + " recorded" : "Starting reading + distance recorded";
   renderStats(v);
-  $("tracking-button").disabled = storageBlocked;
-  $("tracking-icon").textContent = tracking ? "■" : v ? "▶" : "+";
-  $("tracking-label").textContent = tracking ? "Stop GPS" : v ? "Start GPS" : "Add vehicle";
+  $("tracking-button").disabled = storageBlocked || !v;
+  $("tracking-icon").textContent = tracking ? "■" : "▶";
+  $("tracking-label").textContent = tracking ? "Stop GPS" : "Start GPS";
 
   renderStatus();
   const {limit, limitMps} = renderRoad();
-  const numericSpeed = speed === null ? null : Math.round(toSpeed(speed, state.unit));
+  const numericSpeed = speed === null ? null : Math.round(toSpeed(speed, selectedUnit()));
   $("speed-value").textContent = numericSpeed ?? "—";
-  const scaleMax = state.unit === "km" ? 240 : 160;
+  const glyphWidth = value => [...String(value)].reduce((sum, digit) => sum + (digit === "1" ? .3 : digit === "—" ? 1 : 1.03), 0);
+  const width = glyphWidth(numericSpeed ?? "—") + (state.roadLookup ? .36 * (glyphWidth(limit ?? "—") + .6) : .55);
+  document.querySelector(".current-speed").style.setProperty("--readout-width", Math.max(1.45,width+.15));
+  const scaleMax = selectedUnit() === "km" ? 240 : 160;
   for (let i = 0; i < 5; i++) $("scale-labels").children[i].textContent = Math.round(scaleMax * i / 4);
   for (let i = 0; i < segments.length; i++) {
     segments[i].classList.toggle("active", numericSpeed !== null && numericSpeed / scaleMax * segments.length >= i + 1);
@@ -154,10 +155,11 @@ function render() {
   const severity = speedSeverity(speed, limitMps), panel = document.querySelector(".speed-panel");
   panel.classList.toggle("warning", severity === "warning");
   panel.classList.toggle("danger", severity === "danger");
-  const scene = document.querySelector(".motion-scene");
-  scene.classList.toggle("motorcycle", v?.kind === "Motorcycle");
-  scene.classList.toggle("moving", gpsStatus === "locked" && speed !== null && speed > 0);
-  scene.style.setProperty("--road-duration", Math.max(.16, Math.min(1.4, 6 / Math.max(1,speed ?? 1))).toFixed(2) + "s");
+  const visibleMap = !!(state.roadLookup && navigator.onLine && tracking && gpsStatus === "locked" && lastFix && roadArea?.length);
+  $("mini-map").hidden = !visibleMap;
+  if (visibleMap) drawMiniMap($("map-canvas"), lastFix, roadArea, document.documentElement.dataset.theme);
+  else { const canvas = $("map-canvas"); canvas.getContext("2d")?.clearRect(0, 0, canvas.width, canvas.height); }
+  for (const el of document.querySelectorAll(".distance-value")) el.style.setProperty("--digits", Math.max(5, el.textContent.length));
   showNotice(notice);
 }
 function clearRoad(status = state.roadLookup ? "waiting" : "disabled") {
@@ -299,11 +301,11 @@ function startGPS() {
 
 function openVehicleMenu() {
   renderVehicleList();
-  $("unit-select").value = state.unit; $("theme-select").value = state.theme || "system";
+  $("theme-select").value = state.theme || "system";
   $("motion-toggle").checked = state.motionEnabled; $("motion-toggle").disabled = storageBlocked;
   $("maintenance-settings").disabled = !activeVehicle(state) || storageBlocked;
   $("road-toggle").checked = state.roadLookup; $("road-toggle").disabled = storageBlocked;
-  $("unit-select").disabled = storageBlocked; $("theme-select").disabled = storageBlocked;
+  $("theme-select").disabled = storageBlocked;
   $("add-vehicle").disabled = storageBlocked; $("install-button").hidden = !deferredInstall;
   if (!$("menu-dialog").open) $("menu-dialog").showModal();
 }
@@ -319,7 +321,7 @@ function renderVehicleList() {
     select.type = "button"; select.disabled = storageBlocked;
     select.setAttribute("aria-pressed", String(v.id === state.selectedVehicleId));
     const title = document.createElement("span"); title.textContent = v.name;
-    const meta = document.createElement("span"); meta.className = "vehicle-meta"; meta.textContent = v.kind + " · " + formatDistance(v.startMeters + v.trackedMeters) + " " + state.unit;
+    const meta = document.createElement("span"); meta.className = "vehicle-meta"; meta.textContent = v.kind + " · " + formatDistance(v.startMeters + v.trackedMeters, v.unit) + " " + v.unit;
     select.append(title, meta);
     select.addEventListener("click", () => {
       if (v.id !== state.selectedVehicleId) {
@@ -344,7 +346,8 @@ function openVehicleForm(id = null) {
   $("kind-input").value = v ? v.kind : "Car";
   $("start-field").hidden = !!v; $("start-input").disabled = !!v;
   $("start-input").value = "0";
-  $("form-distance-unit").textContent = state.unit;
+  $("vehicle-unit").value = v?.unit ?? selectedUnit();
+  $("form-distance-unit").textContent = $("vehicle-unit").value;
   $("start-note").textContent = "Your current vehicle odometer reading. It cannot be changed after adding the vehicle.";
   $("form-error").hidden = true; $("delete-vehicle").hidden = !v;
   $("vehicle-dialog").showModal();
@@ -355,7 +358,7 @@ function askConfirm(title, message, action, callback) {
   $("confirm-dialog").showModal();
 }
 function enableRoadLookup() {
-  askConfirm("ONLINE ROAD DATA", "Road names and mapped limits require sharing your current coordinates with the OpenStreetMap Overpass service. No route history is stored. Enable optional lookup?", "Enable", () => {
+  askConfirm("ONLINE ROAD DATA", "Nearby road geometry, road names and mapped limits require sharing your current coordinates with the OpenStreetMap Overpass service. No route history is stored. Enable optional lookup?", "Enable", () => {
     if (commit({ ...state, roadLookup: true })) {
       clearRoad("waiting"); requestedAt = 0; if (lastFix) void updateRoad(lastFix);
       $("road-toggle").checked = true; render();
@@ -365,11 +368,8 @@ function enableRoadLookup() {
 function disableRoadLookup() {
   if (commit({ ...state, roadLookup: false })) { clearRoad("disabled"); render(); }
 }
-function changeUnits(unit) {
-  if (unit !== state.unit && commit({ ...state, unit })) render();
-  renderVehicleList();
-}
-$("vehicle-button").addEventListener("click", openVehicleMenu);
+$("menu-button").addEventListener("click", openVehicleMenu);
+$("vehicle-unit").addEventListener("change", e => { $("form-distance-unit").textContent = e.target.value; });
 $("add-vehicle").addEventListener("click", () => { closeMenu(); openVehicleForm(); });
 document.querySelectorAll("[data-close]").forEach(button => button.addEventListener("click", () => $(button.dataset.close).close()));
 $("confirm-cancel").addEventListener("click", () => { confirmCallback = null; $("confirm-dialog").close(); });
@@ -381,11 +381,11 @@ $("vehicle-form").addEventListener("submit", e => {
   e.preventDefault();
   try {
     const name = $("vehicle-input").value.trim(), start = editingId ? 0 : $("start-input").valueAsNumber, kind = $("kind-input").value;
-    const draft = makeVehicle({ name, kind, start, unit: state.unit });
+    const draft = makeVehicle({ name, kind, start, unit: $("vehicle-unit").value });
     if (editingId) {
       const original = state.vehicles.find(v => v.id === editingId);
       if (!original) throw new Error("Vehicle no longer exists.");
-      if (!commit(updateVehicle(state, editingId, { name: draft.name, kind }))) throw new Error("Unable to save vehicle.");
+      if (!commit(updateVehicle(state, editingId, { name: draft.name, kind, unit: draft.unit }))) throw new Error("Unable to save vehicle.");
     } else {
       if (tracking) stopGPS("standby", "Vehicle changed. Start GPS to record this vehicle.");
       if (!commit(addVehicle(state, draft))) throw new Error("Unable to save vehicle.");
@@ -402,7 +402,7 @@ $("delete-vehicle").addEventListener("click", () => {
     const vehicles = state.vehicles.filter(item => item.id !== v.id);
     const selectedVehicleId = state.selectedVehicleId === v.id ? vehicles[0]?.id ?? null : state.selectedVehicleId;
     if (commit({ ...state, vehicles, selectedVehicleId })) {
-      $("vehicle-dialog").close(); gpsDetail = selectedVehicleId ? "Ready to track. Start GPS when you are ready." : "Add a vehicle to begin.";
+      $("vehicle-dialog").close(); gpsDetail = selectedVehicleId ? "Ready to track. Start GPS when you are ready." : "Add a vehicle from the menu to begin.";
       render();
     }
   });
@@ -412,7 +412,7 @@ function openMaintenance() {
   maintenanceVehicleId=v.id; closeMenu();
   const m=v.maintenance ?? emptyReminder(v.startMeters+v.trackedMeters);
   $("maintenance-vehicle").textContent=v.name;
-  $("maintenance-unit").textContent=$("maintenance-odo-unit").textContent=state.unit;
+  $("maintenance-unit").textContent=$("maintenance-odo-unit").textContent=selectedUnit();
   $("maintenance-enabled").checked=m.enabled; $("maintenance-fields").hidden=!m.enabled;
   $("maintenance-distance").value=formatInput(m.distanceIntervalMeters);
   $("maintenance-days").value=m.intervalDays;
@@ -420,7 +420,7 @@ function openMaintenance() {
   $("maintenance-date").max=localDate();
   $("maintenance-odo").value=formatInput(m.lastServiceMeters);
   $("maintenance-odo").max=formatInput(v.startMeters+v.trackedMeters);
-  $("maintenance-current").textContent="Current odometer: "+formatDistance(v.startMeters+v.trackedMeters)+" "+state.unit;
+  $("maintenance-current").textContent="Current odometer: "+formatDistance(v.startMeters+v.trackedMeters)+" "+selectedUnit();
   $("maintenance-error").hidden=true; $("maintenance-dialog").showModal();
 }
 $("maintenance-settings").addEventListener("click",openMaintenance);
@@ -437,16 +437,16 @@ $("maintenance-form").addEventListener("submit",e=>{
   e.preventDefault();
   const v=state.vehicles.find(v=>v.id===maintenanceVehicleId); if(!v) return;
   const enabled=$("maintenance-enabled").checked, odo=v.startMeters+v.trackedMeters;
-  const m=enabled?{enabled, distanceIntervalMeters:fromDistance(Number($("maintenance-distance").value||0),state.unit),intervalDays:Number($("maintenance-days").value||0),lastServiceMeters:Math.min(odo,fromDistance($("maintenance-odo").valueAsNumber,state.unit)),lastServiceDate:$("maintenance-date").value}:{...v.maintenance,enabled:false};
-  if(enabled && fromDistance($("maintenance-odo").valueAsNumber,state.unit)>odo+.01 || !validateReminder(m,odo) || m.lastServiceDate>localDate()){
+  const m=enabled?{enabled, distanceIntervalMeters:fromDistance(Number($("maintenance-distance").value||0),selectedUnit()),intervalDays:Number($("maintenance-days").value||0),lastServiceMeters:Math.min(odo,fromDistance($("maintenance-odo").valueAsNumber,selectedUnit())),lastServiceDate:$("maintenance-date").value}:{...v.maintenance,enabled:false};
+  if(enabled && fromDistance($("maintenance-odo").valueAsNumber,selectedUnit())>odo+.01 || !validateReminder(m,odo) || m.lastServiceDate>localDate()){
     $("maintenance-error").textContent="Enter at least one positive interval, a valid service date, and a service odometer no greater than the current odometer.";
     $("maintenance-error").hidden=false; return;
   }
   if(commit(updateVehicle(state,v.id,{maintenance:m}))) {$("maintenance-dialog").close();render();}
 });
 $("tracking-button").addEventListener("click", () => {
-  if (!activeVehicle(state)) openVehicleForm();
-  else if (tracking) stopGPS();
+  if (!activeVehicle(state)) return;
+  if (tracking) stopGPS();
   else startGPS();
 });
 document.querySelectorAll("[data-reset]").forEach(button => button.addEventListener("click", () => {
@@ -458,8 +458,6 @@ document.querySelectorAll("[data-reset]").forEach(button => button.addEventListe
     if (commit(resetStats(state, v.id, key))) { tracker.reset(); motionTracker.reset(); render(); }
   });
 }));
-$("unit-select").addEventListener("change", e => changeUnits(e.target.value));
-$("units-button").addEventListener("click", () => changeUnits(state.unit === "km" ? "mi" : "km"));
 $("theme-select").addEventListener("change", e => { if (commit({ ...state, theme: e.target.value })) render(); });
 $("road-enable").addEventListener("click", enableRoadLookup);
 $("motion-toggle").addEventListener("change",e=>{
@@ -510,8 +508,9 @@ setInterval(() => {
     gpsStatus = "stale"; gpsDetail = "GPS fix lost. Distance not recorded."; speed = null; lastFix = null; tracker.reset(); lastGoodAt = 0; clearRoad(); render();
   } else if (lastFix) { expireRoad(lastFix); render(); }
 }, 1000);
-const pager=$("instrument-pager"), viewNames=["ODOMETER","TRIP A","TRIP B","LIFETIME"];
-let viewIndex=0, pointerDrag=null, speedTouch=null;
+const pager=$("instrument-pager"), viewNames=["ODOMETER","TRIP A","TRIP B"];
+let viewIndex=0, swipeStart=null;
+const dashboard=$("dashboard");
 function indicateView(index) {
   viewIndex=Math.max(0,Math.min(viewNames.length-1,index));
   $("page-label").textContent=viewNames[viewIndex];
@@ -523,19 +522,19 @@ function goView(index) {
   pager.scrollTo({left:index*pager.clientWidth,behavior:window.matchMedia("(prefers-reduced-motion: reduce)").matches?"instant":"smooth"});
   indicateView(index);
 }
-pager.addEventListener("scroll",()=>{if(!pointerDrag && pager.clientWidth) indicateView(Math.round(pager.scrollLeft/pager.clientWidth));},{passive:true});
-pager.addEventListener("keydown",e=>{if(e.key==="ArrowLeft"||e.key==="ArrowRight"){e.preventDefault();goView(viewIndex+(e.key==="ArrowRight"?1:-1));}});
-pager.addEventListener("pointerdown",e=>{
-  if(e.pointerType!=="mouse"||e.button!==0||e.target.closest("button,a,input,select"))return;
-  pointerDrag={x:e.clientX,left:pager.scrollLeft,index:viewIndex};pager.classList.add("dragging");pager.setPointerCapture(e.pointerId);
+dashboard.addEventListener("keydown",e=>{if(e.key==="ArrowLeft"||e.key==="ArrowRight"){e.preventDefault();goView(viewIndex+(e.key==="ArrowRight"?1:-1));}});
+$("app").addEventListener("pointerdown",e=>{
+  if(!e.isPrimary || e.button!==0 || e.target.closest("button,a,input,select,dialog"))return;
+  swipeStart={x:e.clientX,y:e.clientY,id:e.pointerId};
+  try { $("app").setPointerCapture(e.pointerId); } catch {}
 });
-pager.addEventListener("pointermove",e=>{if(pointerDrag) pager.scrollLeft=pointerDrag.left+pointerDrag.x-e.clientX;});
-function releaseDrag(e){if(!pointerDrag)return;const drag=pointerDrag;pointerDrag=null;pager.classList.remove("dragging");const delta=drag.x-e.clientX;goView(Math.abs(delta)>40?drag.index+Math.sign(delta):drag.index);}
-pager.addEventListener("pointerup",releaseDrag);pager.addEventListener("pointercancel",releaseDrag);
-const speedPanel=document.querySelector(".speed-panel");
-speedPanel.addEventListener("touchstart",e=>{if(e.touches.length===1&&!e.target.closest("button,a"))speedTouch={x:e.touches[0].clientX,y:e.touches[0].clientY};},{passive:true});
-speedPanel.addEventListener("touchend",e=>{if(!speedTouch||!e.changedTouches.length)return;const dx=speedTouch.x-e.changedTouches[0].clientX,dy=speedTouch.y-e.changedTouches[0].clientY;speedTouch=null;if(Math.abs(dx)>55&&Math.abs(dx)>Math.abs(dy)*1.4)goView(viewIndex+Math.sign(dx));},{passive:true});
-window.addEventListener("resize",()=>{pager.scrollTo({left:viewIndex*pager.clientWidth,behavior:"instant"});});
+$("app").addEventListener("pointerup",e=>{
+  if(!swipeStart || e.pointerId!==swipeStart.id)return;
+  const dx=swipeStart.x-e.clientX,dy=swipeStart.y-e.clientY;swipeStart=null;
+  if(Math.abs(dx)>45&&Math.abs(dx)>Math.abs(dy)*1.35)goView(viewIndex+Math.sign(dx));
+});
+$("app").addEventListener("pointercancel",()=>{swipeStart=null;});
+window.addEventListener("resize",()=>{pager.scrollTo({left:viewIndex*pager.clientWidth,behavior:"instant"});render();});
 indicateView(0);
 playPowerOn();
 if ("serviceWorker" in navigator && isSecureContext) {

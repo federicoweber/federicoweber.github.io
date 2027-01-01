@@ -2,7 +2,7 @@ import { fromDistance } from "./tracker.js";
 import { emptyReminder, validateReminder } from "./maintenance.js";
 
 export const STORAGE_KEY = "fwd.speedometer.v1";
-export const SCHEMA_VERSION = 3;
+export const SCHEMA_VERSION = 4;
 export const vehicleKinds = ["Car", "Motorcycle", "Van", "Other"];
 export const STAT_KEYS = ["tripA", "tripB", "lifetime"];
 const nonnegative = n => Number.isFinite(n) && n >= 0;
@@ -20,10 +20,10 @@ export function makeVehicle({ name, kind = "Car", start = 0, unit = "km" }, id =
   if (!trimmed || trimmed.length > 40 || !vehicleKinds.includes(kind) || !nonnegative(start) || !["km", "mi"].includes(unit)) throw new Error("Enter a name and a valid starting odometer.");
   const startMeters = fromDistance(start, unit);
   if (!nonnegative(startMeters)) throw new Error("Starting odometer is too large.");
-  return { id, name: trimmed, kind, startMeters, trackedMeters: 0, tripA: emptyStats(), tripB: emptyStats(), lifetime: emptyStats(), maintenance: emptyReminder(startMeters), createdAt: iso(), updatedAt: iso() };
+  return { id, name: trimmed, kind, unit, startMeters, trackedMeters: 0, tripA: emptyStats(), tripB: emptyStats(), lifetime: emptyStats(), maintenance: emptyReminder(startMeters), createdAt: iso(), updatedAt: iso() };
 }
 export function emptyState() {
-  return { schemaVersion: SCHEMA_VERSION, selectedVehicleId: null, unit: "km", roadLookup: false, motionEnabled: true, theme: "system", vehicles: [] };
+  return { schemaVersion: SCHEMA_VERSION, selectedVehicleId: null, roadLookup: false, motionEnabled: true, theme: "system", vehicles: [] };
 }
 function validStats(stats) {
   return stats && [stats.distanceMeters, stats.drivingMs, stats.timedDistanceMeters].every(nonnegative)
@@ -31,12 +31,12 @@ function validStats(stats) {
     && [stats.gSampleMs, stats.gIntegral].every(nonnegative) && (stats.peakG === null || nonnegative(stats.peakG));
 }
 export function validateState(state) {
-  if (!state || state.schemaVersion !== SCHEMA_VERSION || !["km", "mi"].includes(state.unit)
+  if (!state || state.schemaVersion !== SCHEMA_VERSION
     || typeof state.roadLookup !== "boolean" || typeof state.motionEnabled !== "boolean" || (state.theme !== undefined && !["system", "light", "dark"].includes(state.theme)) || !Array.isArray(state.vehicles)) throw new Error("Unsupported or invalid local data format.");
   const ids = new Set();
   for (const v of state.vehicles) {
     if (!v || typeof v.id !== "string" || ids.has(v.id) || typeof v.name !== "string" || !v.name.trim()
-      || v.name.length > 40 || !vehicleKinds.includes(v.kind) || ![v.startMeters, v.trackedMeters].every(nonnegative)
+      || v.name.length > 40 || !vehicleKinds.includes(v.kind) || !["km", "mi"].includes(v.unit) || ![v.startMeters, v.trackedMeters].every(nonnegative)
       || !Number.isFinite(v.startMeters + v.trackedMeters) || !STAT_KEYS.every(key => validStats(v[key])) || !validateReminder(v.maintenance, v.startMeters + v.trackedMeters)) throw new Error("Invalid vehicle data.");
     ids.add(v.id);
   }
@@ -57,6 +57,11 @@ export function migrateState(state) {
       ...v, ...Object.fromEntries(STAT_KEYS.map(key => [key, { ...emptyStats(), ...v[key] }])),
       maintenance: emptyReminder(v.startMeters + v.trackedMeters)
     })) };
+  }
+  if (state?.schemaVersion === 3) {
+    if (!Array.isArray(state.vehicles) || !["km", "mi"].includes(state.unit)) throw new Error("Invalid legacy vehicle data.");
+    const { unit, ...rest } = state;
+    state = { ...rest, schemaVersion: 4, vehicles: state.vehicles.map(v => ({ ...v, unit })) };
   }
   return state;
 }
