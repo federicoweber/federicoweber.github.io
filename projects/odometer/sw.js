@@ -1,11 +1,11 @@
 // Only this app's shell is cached, never GPS fixes or third-party road calls.
 // The deployment build replaces the cache revision with a content hash.
-const REVISION = "958900f706444598";
+const REVISION = "2a968dc5199ed88b";
 const CACHE_PREFIX = "fwd-odometer:" + self.registration.scope + ":";
 const CACHE = CACHE_PREFIX + REVISION;
 const FILES = ["./", "./index.html", "./style.css", "./main.js", "./tracker.js", "./store.js", "./road.js", "./minimap.js", "./assets/fonts/FX300-Angular.ttf", "./maintenance.js", "./motion.js", "./manifest.webmanifest", "./assets/icon-192.png", "./assets/icon-512.png", "./assets/icon-maskable.png"].map(path => new URL(path, self.registration.scope).href);
 self.addEventListener("install", event => {
-  event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(FILES.map(url => new Request(url, { cache: "reload" })))));
+  event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(FILES.map(url => new Request(url, { cache: "reload" })))).then(() => self.skipWaiting()));
 });
 self.addEventListener("activate", event => {
   event.waitUntil((async () => {
