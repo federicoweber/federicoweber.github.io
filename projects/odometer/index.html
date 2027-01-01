@@ -3,14 +3,15 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="fwd-release" content="350f322f0efa0966">
   <meta name="theme-color" content="#6e6a63">
   <meta name="description" content="A local-first GPS speedometer and multi-vehicle odometer.">
   <title>Odometer — FWD</title>
   <link rel="manifest" href="./manifest.webmanifest">
   <link rel="icon" href="./assets/icon-192.png">
   <link rel="apple-touch-icon" href="./assets/icon-192.png">
-  <link rel="stylesheet" href="./style.css">
-  <script type="module" src="./main.js"></script>
+  <link rel="stylesheet" href="./style.css?v=350f322f0efa0966">
+  <script type="module" src="./main.js?v=350f322f0efa0966"></script>
 </head>
 <body>
   <div id="app">
@@ -95,7 +96,7 @@
       <p class="status-notice" id="notice" hidden role="alert"></p>
     </main>
 
-    <footer class="footer"><span><span class="local-dot"></span> LOCAL STORAGE</span><span>GPS estimates · check posted signs</span></footer>
+    <footer class="footer"><span><span class="local-dot"></span> LOCAL STORAGE</span><span>GPS estimates · <span id="release-label">dev</span></span></footer>
   </div>
 
   <dialog id="menu-dialog" aria-labelledby="menu-title">
@@ -111,8 +112,11 @@
     <p class="dialog-note">When enabled, current coordinates are sent to the OpenStreetMap Overpass service to look up nearby road geometry, road names and mapped speed limits. They may be inaccurate or missing. Tracking and all saved vehicle data remain local.</p>
     <div class="rule"></div>
     <button id="export-button" class="button button-ghost full">↓ EXPORT ALL DATA · JSON</button>
+    <button id="import-button" class="button button-ghost full">↑ IMPORT JSON BACKUP</button>
+    <input id="import-file" type="file" accept=".json,application/json" hidden>
+    <button id="update-button" class="button button-ghost full">CHECK FOR UPDATE</button>
     <button id="install-button" class="button button-ghost full" hidden>INSTALL APP</button>
-    <p class="dialog-note">For accurate tracking, keep the app open and visible. On supported devices the screen stays awake while tracking. Add to Home Screen from your browser menu to install.</p>
+    <p class="dialog-note">For accurate web tracking, keep the app open and visible. You can pause and resume without resetting trips. On supported devices the screen stays awake while tracking. Add to Home Screen from your browser menu to install.</p>
   </dialog>
 
   <dialog id="vehicle-dialog" aria-labelledby="vehicle-dialog-title">

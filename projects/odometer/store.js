@@ -1,5 +1,5 @@
-import { fromDistance } from "./tracker.js";
-import { emptyReminder, validateReminder } from "./maintenance.js";
+import { fromDistance } from "./tracker.js?v=350f322f0efa0966";
+import { emptyReminder, validateReminder } from "./maintenance.js?v=350f322f0efa0966";
 
 export const STORAGE_KEY = "fwd.speedometer.v1";
 export const SCHEMA_VERSION = 4;
@@ -111,4 +111,13 @@ export function resetStats(state, id, key) {
 }
 export function exportData(state, now = iso()) {
   return JSON.stringify({ app: "FWD Odometer", units: { distance: "meters", duration: "milliseconds", speed: "meters/second", acceleration: "g (gravity-compensated)" }, exportedAt: now, ...validateState(state) }, null, 2);
+}
+
+// Accept backups from either app (including earlier web schemas). Export
+// metadata is intentionally not persisted. A malformed backup never replaces data.
+export function importData(raw) {
+  const data = validateState(migrateState(JSON.parse(raw)));
+  return { schemaVersion: SCHEMA_VERSION, selectedVehicleId: data.selectedVehicleId,
+    roadLookup: data.roadLookup, motionEnabled: data.motionEnabled, theme: data.theme ?? "system",
+    vehicles: data.vehicles };
 }

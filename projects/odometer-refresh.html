@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Refresh FWD Odometer</title>
+<style>
+:root{color-scheme:light dark;--bg:#6e6a63;--surface:#78736a;--text:#16150f;--button:#b9b3a9}
+@media(prefers-color-scheme:dark){:root{--bg:#25241f;--surface:#302e28;--text:#ece8e0}}
+*{box-sizing:border-box}body{background:var(--bg);color:var(--text);font:16px system-ui;margin:0;padding:20px}main{max-width:440px;margin:0 auto;border:1px solid;padding:20px;background:var(--surface)}h1{font-size:24px;letter-spacing:.04em;margin:0 0 18px}p{line-height:1.5}button,a.action{display:block;text-transform:uppercase;width:100%;margin:12px 0;padding:14px 10px;background:var(--button);color:#16150f;font-weight:700;border:0;text-align:center;text-decoration:none;clip-path:polygon(0 0,calc(100% - 10px) 0,100% 10px,100% 100%,0 100%)}button:disabled{opacity:.5}#status{font-size:13px;overflow-wrap:anywhere}
+</style>
+</head>
+<body><main><h1>REFRESH ODOMETER</h1>
+<p>Use this repair page if Odometer keeps opening an older version. It removes only the cached web app and its service worker. It never deletes your local vehicle records.</p>
+<p><strong>Before continuing:</strong> pause GPS and export a JSON backup from the old app. If you installed Odometer on your Home Screen, Safari may have separate storage; export from that installed app first.</p>
+<button id="backup">Save backup from this browser</button>
+<button id="repair">Refresh cached app</button>
+<a class="action" href="./odometer/">Open Odometer</a>
+<p id="status" role="status"></p></main>
+<script>
+const status = document.querySelector("#status");
+const scope = new URL("./odometer/",location.href).href;
+const key = "fwd.speedometer.v1";
+const prefix = "fwd-odometer:" + scope + ":";
+document.querySelector("#backup").onclick = () => {
+  try {
+    const raw = localStorage.getItem(key);
+    if (!raw) {status.textContent="No saved odometer data in this Safari storage. If using the installed app, export from its menu.";return;}
+    const url=URL.createObjectURL(new Blob([raw],{type:"application/json"}));
+    const link = Object.assign(document.createElement("a"),{href:url,download:"fwd-odometer-backup.json"});
+    link.click();setTimeout(()=>URL.revokeObjectURL(url),3000);
+    status.textContent="Backup prepared in your downloads.";
+  } catch {status.textContent="Backup unavailable in this browser. Export from the original app.";}
+};
+document.querySelector("#repair").onclick = async (event) => {
+  event.target.disabled=true;status.textContent="Refreshing the app shell…";
+  try {
+    if (!navigator.onLine) throw new Error("Connect to the internet first.");
+    if ("serviceWorker" in navigator) {
+      for (const registration of await navigator.serviceWorker.getRegistrations()) {
+        if (registration.scope === scope) await registration.unregister();
+      }
+    }
+    if ("caches" in window) for (const name of await caches.keys()) {
+      if (name.startsWith(prefix)) await caches.delete(name);
+    }
+    status.textContent="App cache removed. Vehicle storage was not changed. Close old Odometer tabs, then tap Open Odometer.";
+  } catch(error) {status.textContent=error.message || "Refresh failed. Your vehicle storage was not changed.";}
+  finally {event.target.disabled=false;}
+};
+</script></body></html>

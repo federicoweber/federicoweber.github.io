@@ -1,10 +1,10 @@
-import { GPSTracker, toFix, toDistance, fromDistance, toSpeed, distanceBetween, TRACKING } from "./tracker.js";
-import { activeVehicle, addVehicle, averageG, averageSpeed, emptyState, exportData, loadState, makeVehicle, recordMotion, recordSample, resetStats, saveState, selectVehicle, STAT_KEYS, STORAGE_KEY, updateVehicle } from "./store.js";
-import { lookupRoadArea, matchRoad, ROAD_AREA_RADIUS, LOOKUP_INTERVAL_MS, parseSpeedLimit, parseSpeedLimitMps, roadStillCurrent, speedSeverity } from "./road.js";
+import { GPSTracker, toFix, toDistance, fromDistance, toSpeed, distanceBetween, TRACKING } from "./tracker.js?v=350f322f0efa0966";
+import { activeVehicle, addVehicle, averageG, averageSpeed, emptyState, exportData, importData, loadState, makeVehicle, recordMotion, recordSample, resetStats, saveState, selectVehicle, STAT_KEYS, STORAGE_KEY, updateVehicle } from "./store.js?v=350f322f0efa0966";
+import { lookupRoadArea, matchRoad, ROAD_AREA_RADIUS, LOOKUP_INTERVAL_MS, parseSpeedLimit, parseSpeedLimitMps, roadStillCurrent, speedSeverity } from "./road.js?v=350f322f0efa0966";
 
-import { emptyReminder, localDate, validateReminder, reminderStatus } from "./maintenance.js";
-import { drawMiniMap } from "./minimap.js";
-import { MotionTracker } from "./motion.js";
+import { emptyReminder, localDate, validateReminder, reminderStatus } from "./maintenance.js?v=350f322f0efa0966";
+import { drawMiniMap } from "./minimap.js?v=350f322f0efa0966";
+import { MotionTracker } from "./motion.js?v=350f322f0efa0966";
 
 const $ = id => document.getElementById(id);
 const tracker = new GPSTracker();
@@ -13,7 +13,7 @@ let motionG = null, motionAt = 0, motionDisplayAt = 0, motionListening = false;
 let motionBatch = {gSampleMs:0,gIntegral:0,peakG:0};
 let maintenanceVehicleId = null;
 let state = emptyState(), storageBlocked = false;
-let watchId = null, tracking = false, generation = 0, lastFix = null, lastGoodAt = 0, speed = null;
+let watchId = null, tracking = false, paused = false, generation = 0, lastFix = null, lastGoodAt = 0, speed = null;
 let gpsStatus = "standby", gpsDetail = "Add a vehicle from the menu to begin.";
 let road = null, roadArea = null, roadFix = null, roadTime = 0, roadStatus = "disabled", pendingRoad = null, requestedAt = 0;
 let wakeLock = null, deferredInstall = null, editingId = null;
@@ -83,7 +83,7 @@ function renderStatus() {
   $("network").classList.toggle("online", online);
   $("network-text").textContent = online ? "ONLINE" : "OFFLINE";
   $("gps-state").className = "gps-state " + gpsStatus;
-  const labels = { standby: "STANDBY", searching: "ACQUIRING", locked: "LOCKED", weak: "WEAK SIGNAL", stale: "NO FIX", suspect: "NO FIX", denied: "DENIED", error: "NO FIX", storage: "ERROR" };
+  const labels = { standby: "STANDBY", paused: "PAUSED", searching: "ACQUIRING", locked: "LOCKED", weak: "WEAK SIGNAL", stale: "NO FIX", suspect: "NO FIX", denied: "DENIED", error: "NO FIX", storage: "ERROR" };
   $("gps-text").textContent = labels[gpsStatus] || "STANDBY";
   $("gps-accuracy").textContent = lastFix && gpsStatus === "locked" ? "±" + Math.round(lastFix.accuracy) + " m" : "—";
   $("gps-detail").textContent = gpsDetail;
@@ -136,8 +136,8 @@ function render() {
   $("odometer-detail").textContent = v ? formatDistance(v.startMeters) + " baseline · +" + formatDistance(v.trackedMeters) + " recorded" : "Starting reading + distance recorded";
   renderStats(v);
   $("tracking-button").disabled = storageBlocked || !v;
-  $("tracking-icon").textContent = tracking ? "■" : "▶";
-  $("tracking-label").textContent = tracking ? "Stop GPS" : "Start GPS";
+  $("tracking-icon").textContent = tracking ? "Ⅱ" : "▶";
+  $("tracking-label").textContent = tracking ? "Pause GPS" : paused ? "Resume GPS" : "Start GPS";
 
   renderStatus();
   const {limit, limitMps} = renderRoad();
@@ -242,14 +242,14 @@ function playPowerOn() {
   const app=$("app"); app.classList.remove("power-on"); void app.offsetWidth; app.classList.add("power-on");
   setTimeout(()=>app.classList.remove("power-on"),1000);
 }
-function stopGPS(status = "standby", detail = "GPS stopped. Your distance is saved.") {
+function stopGPS(status = "paused", detail = "GPS paused. Your distance is saved.") {
   generation++;
   endMotion();
   if (watchId !== null) navigator.geolocation.clearWatch(watchId);
   watchId = null; tracking = false; tracker.reset(); lastFix = null; lastGoodAt = 0; speed = null;
   clearRoad();
   if (wakeLock) { void wakeLock.release(); wakeLock = null; }
-  gpsStatus = status; gpsDetail = detail;
+  paused = status === "paused"; gpsStatus = status; gpsDetail = detail;
   render();
 }
 function acceptPosition(position, id, token) {
@@ -279,7 +279,7 @@ function startGPS() {
   }
   tracker.reset(); clearRoad(); requestedAt = 0;
   const token = ++generation;
-  gpsStatus = "searching"; gpsDetail = "Waiting for a GPS fix…"; tracking = true;
+  gpsStatus = "searching"; gpsDetail = "Waiting for a GPS fix…"; tracking = true; paused = false;
   playPowerOn(); void startMotion(token);
   try {
     watchId = navigator.geolocation.watchPosition(
@@ -327,7 +327,7 @@ function renderVehicleList() {
       if (v.id !== state.selectedVehicleId) {
         if (tracking) stopGPS("standby", "Vehicle changed. Start GPS to record this vehicle.");
         if (!commit(selectVehicle(state, v.id))) return;
-        gpsDetail = "Ready to track. Start GPS when you are ready.";
+        paused = false; gpsStatus = "standby"; gpsDetail = "Ready to track. Start GPS when you are ready.";
       }
       closeMenu(); render();
     });
@@ -389,7 +389,7 @@ $("vehicle-form").addEventListener("submit", e => {
     } else {
       if (tracking) stopGPS("standby", "Vehicle changed. Start GPS to record this vehicle.");
       if (!commit(addVehicle(state, draft))) throw new Error("Unable to save vehicle.");
-      gpsDetail = "Ready to track. Start GPS when you are ready.";
+      paused = false; gpsStatus = "standby"; gpsDetail = "Ready to track. Start GPS when you are ready.";
     }
     $("vehicle-dialog").close(); render();
   } catch (e) { $("form-error").textContent = e.message; $("form-error").hidden = false; }
@@ -402,7 +402,7 @@ $("delete-vehicle").addEventListener("click", () => {
     const vehicles = state.vehicles.filter(item => item.id !== v.id);
     const selectedVehicleId = state.selectedVehicleId === v.id ? vehicles[0]?.id ?? null : state.selectedVehicleId;
     if (commit({ ...state, vehicles, selectedVehicleId })) {
-      $("vehicle-dialog").close(); gpsDetail = selectedVehicleId ? "Ready to track. Start GPS when you are ready." : "Add a vehicle from the menu to begin.";
+      paused = false; gpsStatus = "standby"; $("vehicle-dialog").close(); gpsDetail = selectedVehicleId ? "Ready to track. Start GPS when you are ready." : "Add a vehicle from the menu to begin.";
       render();
     }
   });
@@ -492,7 +492,7 @@ window.addEventListener("online", () => { requestedAt = 0; if (lastFix) void upd
 window.addEventListener("offline", () => { clearRoad("offline"); render(); });
 document.addEventListener("visibilitychange", () => {
   // The browser may suspend GPS. Never bridge hidden time as distance.
-  if (document.hidden && tracking) stopGPS("standby", "GPS paused while app was hidden. Start GPS to resume.");
+  if (document.hidden && tracking) stopGPS("paused", "GPS paused while app was hidden. Tap Resume GPS to continue.");
   else if (tracking) void requestWakeLock();
 });
 window.addEventListener("storage", e => {
@@ -537,7 +537,50 @@ $("app").addEventListener("pointercancel",()=>{swipeStart=null;});
 window.addEventListener("resize",()=>{pager.scrollTo({left:viewIndex*pager.clientWidth,behavior:"instant"});render();});
 indicateView(0);
 playPowerOn();
+const release = document.querySelector('meta[name="fwd-release"]')?.content || "dev-v1";
+$("release-label").textContent = release === "dev-v1" ? "DEV" : release.slice(0,8);
+let registration = null, newController = false;
+async function checkUpdate(manual = false) {
+  if (!registration || !navigator.onLine) {
+    if (manual) showNotice("Connect to the internet to check for updates.");
+    return;
+  }
+  if (manual && tracking) { showNotice("Pause GPS before refreshing the app."); closeMenu(); return; }
+  try {
+    await registration.update();
+    if (manual) { closeMenu(); location.reload(); }
+  } catch { if (manual) showNotice("Update check failed. Your saved data is unchanged."); }
+}
+$("update-button").addEventListener("click", () => void checkUpdate(true));
+$("import-button").addEventListener("click", () => $("import-file").click());
+$("import-file").addEventListener("change", async e => {
+  const file = e.target.files?.[0]; e.target.value = "";
+  if (!file) return;
+  try {
+    if (file.size > 10 * 1024 * 1024) throw new Error("Backup is too large.");
+    const next = importData(await file.text());
+    askConfirm("RESTORE BACKUP", "Replace all local vehicles and settings with this backup (" + next.vehicles.length + " vehicles)? Export current data first if needed.", "Restore", () => {
+      if (tracking) stopGPS();
+      try {
+        saveState(localStorage, next); state = next; storageBlocked = false;
+        paused = false; gpsStatus = "standby"; gpsDetail = "Backup restored. Start GPS when ready.";
+        clearRoad(); closeMenu(); render();
+      } catch { showNotice("Unable to restore backup. Existing data was not intentionally changed."); }
+    });
+  } catch (err) { showNotice("Invalid backup: " + err.message); closeMenu(); }
+});
 if ("serviceWorker" in navigator && isSecureContext) {
-  navigator.serviceWorker.register(new URL("./sw.js", import.meta.url)).catch(() => showNotice("Offline cache unavailable. Use HTTPS or localhost and allow browser storage."));
+  navigator.serviceWorker.addEventListener("controllerchange", () => {
+    if (newController) return;
+    newController = true;
+    // No reload while collecting data. Tap Check for Update after pausing.
+    if (!tracking) location.reload();
+    else showNotice("New version available. Pause GPS and use Check for Update to refresh.");
+  });
+  navigator.serviceWorker.register(new URL("./sw.js", import.meta.url), { updateViaCache: "none" })
+    .then(r => { registration = r; if (navigator.onLine) void checkUpdate(); })
+    .catch(() => showNotice("Offline cache unavailable. Use HTTPS or localhost and allow browser storage."));
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) void checkUpdate(); });
+  window.addEventListener("online", () => void checkUpdate());
 }
 render();
