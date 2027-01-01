@@ -2,16 +2,16 @@
 <html lang="en" data-theme="system">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="fwd-release" content="350f322f0efa0966">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=contain">
+  <meta name="fwd-release" content="aaa6b47f84c0106e">
   <meta name="theme-color" content="#6e6a63">
   <meta name="description" content="A local-first GPS speedometer and multi-vehicle odometer.">
   <title>Odometer — FWD</title>
   <link rel="manifest" href="./manifest.webmanifest">
   <link rel="icon" href="./assets/icon-192.png">
   <link rel="apple-touch-icon" href="./assets/icon-192.png">
-  <link rel="stylesheet" href="./style.css?v=350f322f0efa0966">
-  <script type="module" src="./main.js?v=350f322f0efa0966"></script>
+  <link rel="stylesheet" href="./style.css?v=aaa6b47f84c0106e">
+  <script type="module" src="./main.js?v=aaa6b47f84c0106e"></script>
 </head>
 <body>
   <div id="app">
@@ -29,7 +29,7 @@
       <section class="speed-panel" aria-label="Speedometer">
         <div class="panel-heading"><span class="caption">GROUND SPEED</span><div class="instrument-indicators"><span class="g-readout" title="Gravity-compensated phone acceleration"><span id="g-value">—</span> G</span></div></div>
         <div class="speed-display">
-          <div class="current-speed"><span id="speed-value" aria-live="off">—</span><span class="speed-secondary"><span id="limit-readout" class="limit-readout" title="Mapped speed limit" hidden><span class="speed-divider" aria-hidden="true">/</span><strong id="road-limit">—</strong></span><span id="speed-display-unit">km/h</span></span></div>
+          <div class="current-speed"><span id="speed-value" aria-live="off">—</span><span class="speed-secondary"><span id="limit-readout" class="limit-readout" title="Mapped speed limit" hidden><span class="speed-divider" aria-hidden="true">/</span><strong id="road-limit">—</strong></span><span id="speed-display-unit">mph</span></span></div>
         </div>
         <div class="road-inline" id="road-inline" hidden>
           <div class="road-inline-name"><span class="caption">CURRENT ROAD</span><strong id="road-name">—</strong></div>
@@ -38,7 +38,7 @@
         <div id="mini-map" class="mini-map" hidden aria-label="Nearby roads, centered on your GPS position"><canvas id="map-canvas" aria-hidden="true"></canvas></div>
         <div class="speed-scale" aria-hidden="true">
           <div class="segments" id="segments"></div>
-          <div class="scale-labels" id="scale-labels"><span>0</span><span>60</span><span>120</span><span>180</span><span>240</span></div>
+          <div class="scale-labels" id="scale-labels"><span>0</span><span>40</span><span>80</span><span>120</span><span>160</span></div>
         </div>
       </section>
 
@@ -46,26 +46,26 @@
         <div id="instrument-pager" class="instrument-pager" tabindex="0" aria-label="Swipe between odometer with lifetime statistics, Trip A and Trip B. Use left and right arrow keys with a keyboard.">
           <section class="instrument-page distance-panel" aria-label="Odometer">
             <div class="trip-heading"><h2>ODOMETER</h2><button id="reset-lifetime" data-reset="lifetime" class="button button-ghost small" disabled>Reset stats</button></div>
-            <div class="odometer-display"><div class="distance-reading"><strong class="distance-value" id="odometer-value">—</strong><span class="distance-reading-unit" id="distance-unit">KM</span></div><div class="distance-sub" id="odometer-detail">Starting reading + distance recorded</div></div>
+            <div class="odometer-display"><div class="distance-reading"><strong class="distance-value" id="odometer-value">—</strong><span class="distance-reading-unit" id="distance-unit">MI</span></div><div class="distance-sub" id="odometer-detail">Starting reading + distance recorded</div></div>
             <div class="stats-title caption">LIFETIME STATS</div>
             <div class="trip-grid">
-              <div class="metric"><span class="caption">AVG SPEED</span><div><strong id="lifetime-average">—</strong><span class="stat-speed-unit">km/h</span></div></div>
-              <div class="metric"><span class="caption">TOP SPEED</span><div><strong id="lifetime-top">—</strong><span class="stat-speed-unit">km/h</span></div></div>
+              <div class="metric"><span class="caption">AVG SPEED</span><div><strong id="lifetime-average">—</strong><span class="stat-speed-unit">mph</span></div></div>
+              <div class="metric"><span class="caption">TOP SPEED</span><div><strong id="lifetime-top">—</strong><span class="stat-speed-unit">mph</span></div></div>
               <div class="metric g-metric"><span class="caption">AVG G</span><div><strong id="lifetime-g-average">—</strong><span>G</span></div></div>
               <div class="metric g-metric"><span class="caption">PEAK G</span><div><strong id="lifetime-g-peak">—</strong><span>G</span></div></div>
 
-              <div class="metric"><span class="caption">DISTANCE SINCE RESET</span><div><strong id="lifetime-distance">—</strong><span class="stat-distance-unit">km</span></div></div>
+              <div class="metric"><span class="caption">DISTANCE SINCE RESET</span><div><strong id="lifetime-distance">—</strong><span class="stat-distance-unit">mi</span></div></div>
               <div class="metric"><span class="caption">DRIVING TIME</span><div><strong class="time" id="lifetime-time">—</strong></div></div>
             </div>
             <button type="button" id="maintenance-badge" class="maintenance-badge" hidden aria-label="Review maintenance reminder"></button>
           </section>
           <section class="instrument-page trip-card" aria-label="Trip A">
             <div class="trip-heading"><h2>TRIP A</h2><button id="reset-tripA" data-reset="tripA" class="button button-ghost small" disabled>Reset A</button></div>
-            <div class="odometer-display"><div class="distance-reading"><strong id="tripA-distance" class="distance-value">—</strong><span class="distance-reading-unit stat-distance-unit">km</span></div><div class="distance-sub">Trip distance</div></div>
+            <div class="odometer-display"><div class="distance-reading"><strong id="tripA-distance" class="distance-value">—</strong><span class="distance-reading-unit stat-distance-unit">mi</span></div><div class="distance-sub">Trip distance</div></div>
             <div class="trip-grid">
               <div class="metric"><span class="caption">DRIVING TIME</span><div><strong class="time" id="tripA-time">—</strong></div></div>
-              <div class="metric"><span class="caption">AVG SPEED</span><div><strong id="tripA-average">—</strong><span class="stat-speed-unit">km/h</span></div></div>
-              <div class="metric"><span class="caption">TOP SPEED</span><div><strong id="tripA-top">—</strong><span class="stat-speed-unit">km/h</span></div></div>
+              <div class="metric"><span class="caption">AVG SPEED</span><div><strong id="tripA-average">—</strong><span class="stat-speed-unit">mph</span></div></div>
+              <div class="metric"><span class="caption">TOP SPEED</span><div><strong id="tripA-top">—</strong><span class="stat-speed-unit">mph</span></div></div>
               <div class="metric g-metric"><span class="caption">AVG G</span><div><strong id="tripA-g-average">—</strong><span>G</span></div></div>
               <div class="metric g-metric"><span class="caption">PEAK G</span><div><strong id="tripA-g-peak">—</strong><span>G</span></div></div>
 
@@ -73,11 +73,11 @@
           </section>
           <section class="instrument-page trip-card" aria-label="Trip B">
             <div class="trip-heading"><h2>TRIP B</h2><button id="reset-tripB" data-reset="tripB" class="button button-ghost small" disabled>Reset B</button></div>
-            <div class="odometer-display"><div class="distance-reading"><strong id="tripB-distance" class="distance-value">—</strong><span class="distance-reading-unit stat-distance-unit">km</span></div><div class="distance-sub">Trip distance</div></div>
+            <div class="odometer-display"><div class="distance-reading"><strong id="tripB-distance" class="distance-value">—</strong><span class="distance-reading-unit stat-distance-unit">mi</span></div><div class="distance-sub">Trip distance</div></div>
             <div class="trip-grid">
               <div class="metric"><span class="caption">DRIVING TIME</span><div><strong class="time" id="tripB-time">—</strong></div></div>
-              <div class="metric"><span class="caption">AVG SPEED</span><div><strong id="tripB-average">—</strong><span class="stat-speed-unit">km/h</span></div></div>
-              <div class="metric"><span class="caption">TOP SPEED</span><div><strong id="tripB-top">—</strong><span class="stat-speed-unit">km/h</span></div></div>
+              <div class="metric"><span class="caption">AVG SPEED</span><div><strong id="tripB-average">—</strong><span class="stat-speed-unit">mph</span></div></div>
+              <div class="metric"><span class="caption">TOP SPEED</span><div><strong id="tripB-top">—</strong><span class="stat-speed-unit">mph</span></div></div>
               <div class="metric g-metric"><span class="caption">AVG G</span><div><strong id="tripB-g-average">—</strong><span>G</span></div></div>
               <div class="metric g-metric"><span class="caption">PEAK G</span><div><strong id="tripB-g-peak">—</strong><span>G</span></div></div>
 
@@ -124,8 +124,8 @@
       <div class="dialog-heading"><h2 id="vehicle-dialog-title">ADD VEHICLE</h2><button type="button" class="button button-ghost square" data-close="vehicle-dialog" aria-label="Close">×</button></div>
       <label class="form-field">Vehicle name<input maxlength="40" id="vehicle-input" required placeholder="e.g. Daily driver"></label>
       <label class="form-field">Vehicle type<select id="kind-input"><option>Car</option><option>Motorcycle</option><option>Van</option><option>Other</option></select></label>
-      <label class="form-field">Speed / distance units<select id="vehicle-unit"><option value="km">km/h · km</option><option value="mi">mph · mi</option></select></label>
-      <label class="form-field" id="start-field"><span>Starting odometer (<span id="form-distance-unit">km</span>)</span><input id="start-input" type="number" min="0" max="999999999" step="any" inputmode="decimal" required value="0"><span class="dialog-note" id="start-note">Your current vehicle odometer reading. New GPS distance is added to this number.</span></label>
+      <label class="form-field">Speed / distance units<select id="vehicle-unit"><option value="mi">mph · mi</option><option value="km">km/h · km</option></select></label>
+      <label class="form-field" id="start-field"><span>Starting odometer (<span id="form-distance-unit">mi</span>)</span><input id="start-input" type="number" min="0" max="999999999" step="any" inputmode="decimal" required value="0"><span class="dialog-note" id="start-note">Your current vehicle odometer reading. New GPS distance is added to this number.</span></label>
       <p id="form-error" class="error-text" role="alert" hidden></p>
       <div class="form-actions"><button type="button" class="button button-ghost" data-close="vehicle-dialog">Cancel</button><button class="button primary" type="submit">Save vehicle</button></div>
       <button type="button" class="button button-ghost delete-button" id="delete-vehicle" hidden>Delete vehicle</button>
@@ -138,10 +138,10 @@
       <p id="maintenance-vehicle" class="dialog-note"></p>
       <label class="setting-row"><span>Service reminder</span><input type="checkbox" id="maintenance-enabled"></label>
       <div id="maintenance-fields">
-        <label class="form-field"><span>Distance interval (<span id="maintenance-unit">km</span>)</span><input id="maintenance-distance" type="number" min="0" max="999999999" step="any" inputmode="decimal" placeholder="0 = disabled"></label>
+        <label class="form-field"><span>Distance interval (<span id="maintenance-unit">mi</span>)</span><input id="maintenance-distance" type="number" min="0" max="999999999" step="any" inputmode="decimal" placeholder="0 = disabled"></label>
         <label class="form-field">Time interval (days)<input id="maintenance-days" type="number" min="0" max="36500" step="1" inputmode="numeric" placeholder="0 = disabled"></label>
         <label class="form-field">Last service date<input id="maintenance-date" type="date"></label>
-        <label class="form-field"><span>Odometer at last service (<span id="maintenance-odo-unit">km</span>)</span><input id="maintenance-odo" type="number" min="0" step="any" inputmode="decimal"></label>
+        <label class="form-field"><span>Odometer at last service (<span id="maintenance-odo-unit">mi</span>)</span><input id="maintenance-odo" type="number" min="0" step="any" inputmode="decimal"></label>
         <p class="dialog-note">The reminder becomes due when either enabled interval is reached. Set either interval to zero to disable it.</p>
         <p id="maintenance-current" class="dialog-note"></p>
         <button type="button" class="button button-ghost full" id="maintenance-service">Mark serviced today</button>

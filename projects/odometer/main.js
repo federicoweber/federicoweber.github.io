@@ -1,10 +1,10 @@
-import { GPSTracker, toFix, toDistance, fromDistance, toSpeed, distanceBetween, TRACKING } from "./tracker.js?v=350f322f0efa0966";
-import { activeVehicle, addVehicle, averageG, averageSpeed, emptyState, exportData, importData, loadState, makeVehicle, recordMotion, recordSample, resetStats, saveState, selectVehicle, STAT_KEYS, STORAGE_KEY, updateVehicle } from "./store.js?v=350f322f0efa0966";
-import { lookupRoadArea, matchRoad, ROAD_AREA_RADIUS, LOOKUP_INTERVAL_MS, parseSpeedLimit, parseSpeedLimitMps, roadStillCurrent, speedSeverity } from "./road.js?v=350f322f0efa0966";
+import { GPSTracker, toFix, toDistance, fromDistance, toSpeed, distanceBetween, TRACKING } from "./tracker.js?v=aaa6b47f84c0106e";
+import { activeVehicle, addVehicle, averageG, averageSpeed, emptyState, exportData, importData, loadState, makeVehicle, recordMotion, recordSample, resetStats, saveState, selectVehicle, STAT_KEYS, STORAGE_KEY, DEFAULT_UNIT, updateVehicle } from "./store.js?v=aaa6b47f84c0106e";
+import { lookupRoadArea, matchRoad, ROAD_AREA_RADIUS, LOOKUP_INTERVAL_MS, parseSpeedLimit, parseSpeedLimitMps, roadStillCurrent, speedSeverity } from "./road.js?v=aaa6b47f84c0106e";
 
-import { emptyReminder, localDate, validateReminder, reminderStatus } from "./maintenance.js?v=350f322f0efa0966";
-import { drawMiniMap } from "./minimap.js?v=350f322f0efa0966";
-import { MotionTracker } from "./motion.js?v=350f322f0efa0966";
+import { emptyReminder, localDate, validateReminder, reminderStatus } from "./maintenance.js?v=aaa6b47f84c0106e";
+import { drawMiniMap } from "./minimap.js?v=aaa6b47f84c0106e";
+import { MotionTracker } from "./motion.js?v=aaa6b47f84c0106e";
 
 const $ = id => document.getElementById(id);
 const tracker = new GPSTracker();
@@ -26,7 +26,7 @@ if (activeVehicle(state)) gpsDetail = "Ready to track. Start GPS when you are re
 const segments = Array.from({ length: 32 }, () => {
   const el = document.createElement("i"); el.style.setProperty("--i", $("segments").children.length); $("segments").append(el); return el;
 });
-const selectedUnit = () => activeVehicle(state)?.unit ?? "km";
+const selectedUnit = () => activeVehicle(state)?.unit ?? DEFAULT_UNIT;
 const speedUnit = () => selectedUnit() === "mi" ? "mph" : "km/h";
 const formatDistance = (meters, unit = selectedUnit()) => toDistance(meters, unit).toLocaleString(undefined, { minimumFractionDigits: 1, maximumFractionDigits: 1 });
 const formatInput = meters => String(Number(toDistance(meters, selectedUnit()).toFixed(6)));
@@ -346,7 +346,7 @@ function openVehicleForm(id = null) {
   $("kind-input").value = v ? v.kind : "Car";
   $("start-field").hidden = !!v; $("start-input").disabled = !!v;
   $("start-input").value = "0";
-  $("vehicle-unit").value = v?.unit ?? selectedUnit();
+  $("vehicle-unit").value = v?.unit ?? DEFAULT_UNIT;
   $("form-distance-unit").textContent = $("vehicle-unit").value;
   $("start-note").textContent = "Your current vehicle odometer reading. It cannot be changed after adding the vehicle.";
   $("form-error").hidden = true; $("delete-vehicle").hidden = !v;

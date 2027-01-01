@@ -1,9 +1,10 @@
-import { fromDistance } from "./tracker.js?v=350f322f0efa0966";
-import { emptyReminder, validateReminder } from "./maintenance.js?v=350f322f0efa0966";
+import { fromDistance } from "./tracker.js?v=aaa6b47f84c0106e";
+import { emptyReminder, validateReminder } from "./maintenance.js?v=aaa6b47f84c0106e";
 
 export const STORAGE_KEY = "fwd.speedometer.v1";
 export const SCHEMA_VERSION = 4;
 export const vehicleKinds = ["Car", "Motorcycle", "Van", "Other"];
+export const DEFAULT_UNIT = "mi";
 export const STAT_KEYS = ["tripA", "tripB", "lifetime"];
 const nonnegative = n => Number.isFinite(n) && n >= 0;
 const iso = () => new Date().toISOString();
@@ -15,7 +16,7 @@ export function averageG(stats) { return stats.gSampleMs > 0 ? stats.gIntegral /
 export function averageSpeed(stats) {
   return stats.drivingMs > 0 ? stats.timedDistanceMeters / (stats.drivingMs / 1000) : null;
 }
-export function makeVehicle({ name, kind = "Car", start = 0, unit = "km" }, id = crypto.randomUUID()) {
+export function makeVehicle({ name, kind = "Car", start = 0, unit = DEFAULT_UNIT }, id = crypto.randomUUID()) {
   const trimmed = name.trim();
   if (!trimmed || trimmed.length > 40 || !vehicleKinds.includes(kind) || !nonnegative(start) || !["km", "mi"].includes(unit)) throw new Error("Enter a name and a valid starting odometer.");
   const startMeters = fromDistance(start, unit);
