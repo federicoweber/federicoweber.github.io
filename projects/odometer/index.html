@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="en" data-theme="system">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#6e6a63">
+  <meta name="description" content="A local-first GPS speedometer and multi-vehicle odometer.">
+  <title>Odometer — FWD</title>
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="icon" href="./assets/icon-192.png">
+  <link rel="apple-touch-icon" href="./assets/icon-192.png">
+  <link rel="stylesheet" href="./style.css">
+  <script type="module" src="./main.js"></script>
+</head>
+<body>
+  <div id="app">
+    <header class="vehicle-strip">
+      <button id="vehicle-button" class="vehicle-button" aria-label="Select vehicle or open settings">
+        <span class="vehicle-name" id="vehicle-name">Select vehicle</span><span class="chevron" aria-hidden="true">⌄</span>
+      </button>
+      <div class="dash-status">
+        <span class="network" id="network"><i class="indicator"></i><span id="network-text">OFFLINE</span></span>
+        <span class="gps-state" id="gps-state"><i class="indicator"></i><span id="gps-text">STANDBY</span></span>
+        <span id="gps-accuracy" class="subtle">—</span>
+      </div>
+    </header>
+    <main class="layout">
+      <section class="speed-panel notch" aria-label="Speedometer">
+        <div class="panel-heading"><span class="caption">GROUND SPEED</span><div class="instrument-indicators"><span class="g-readout" title="Gravity-compensated phone acceleration"><span id="g-value">—</span> G</span><span id="speed-unit" class="unit-chip">KM/H</span></div></div>
+        <div class="speed-display">
+          <div class="current-speed"><span id="speed-value" aria-live="off">—</span><span id="speed-display-unit">km/h</span></div>
+          <div id="limit-readout" class="limit-readout" hidden><span class="caption">LIMIT</span><strong id="road-limit">—</strong><span id="limit-unit">km/h</span></div>
+        </div>
+        <div class="road-inline" id="road-inline" hidden>
+          <div class="road-inline-name"><span class="caption">CURRENT ROAD</span><strong id="road-name">—</strong></div>
+          <div class="road-inline-status"><span id="road-status" class="caption">DISABLED</span><span id="road-detail"></span></div>
+        </div>
+        <div class="motion-scene" aria-hidden="true"><div class="motion-road"><i class="road-edge left"></i><i class="road-edge right"></i><div class="lane-scroll"><i></i><i></i><i></i></div><div class="motion-car"><i class="car-body"></i><i class="car-window"></i><i class="car-tail left"></i><i class="car-tail right"></i><i class="car-wheel left"></i><i class="car-wheel right"></i></div></div></div>
+        <div class="speed-scale" aria-hidden="true">
+          <div class="segments" id="segments"></div>
+          <div class="scale-labels" id="scale-labels"><span>0</span><span>60</span><span>120</span><span>180</span><span>240</span></div>
+        </div>
+        <div class="speed-foot"><span id="gps-detail" role="status">Add a vehicle to begin.</span><button class="road-enable" id="road-enable">Enable road data</button><span class="signal-symbol" aria-hidden="true"><i></i><i></i><i></i><i></i></span></div>
+        <div class="attribution" id="road-attribution" hidden><a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap contributors</a></div>
+      </section>
+
+      <div class="pager-shell">
+        <div id="instrument-pager" class="instrument-pager" tabindex="0" aria-label="Swipe between odometer, Trip A, Trip B and lifetime statistics. Use left and right arrow keys with a keyboard.">
+          <section class="instrument-page distance-panel notch" aria-label="Odometer">
+            <div class="panel-heading"><span class="caption">ODOMETER</span><span class="caption" id="distance-unit">KM</span></div>
+            <div class="odometer-display"><div class="distance-value" id="odometer-value">—</div><div class="distance-sub" id="odometer-detail">Starting reading + distance recorded</div></div>
+            <button type="button" id="maintenance-badge" class="maintenance-badge" hidden aria-label="Review maintenance reminder"></button>
+          </section>
+          <section class="instrument-page trip-card notch" aria-label="Trip A">
+            <div class="trip-heading"><h2>TRIP A</h2><button id="reset-tripA" data-reset="tripA" class="button button-ghost small" disabled>Reset A</button></div>
+            <div class="trip-grid">
+              <div class="metric"><span class="caption">DISTANCE</span><div><strong id="tripA-distance">—</strong><span class="stat-distance-unit">km</span></div></div>
+              <div class="metric"><span class="caption">DRIVING TIME</span><div><strong class="time" id="tripA-time">—</strong></div></div>
+              <div class="metric"><span class="caption">AVG SPEED</span><div><strong id="tripA-average">—</strong><span class="stat-speed-unit">km/h</span></div></div>
+              <div class="metric"><span class="caption">TOP SPEED</span><div><strong id="tripA-top">—</strong><span class="stat-speed-unit">km/h</span></div></div>
+              <div class="metric g-metric"><span class="caption">AVG G</span><div><strong id="tripA-g-average">—</strong><span>G</span></div></div>
+              <div class="metric g-metric"><span class="caption">PEAK G</span><div><strong id="tripA-g-peak">—</strong><span>G</span></div></div>
+
+            </div>
+          </section>
+          <section class="instrument-page trip-card notch" aria-label="Trip B">
+            <div class="trip-heading"><h2>TRIP B</h2><button id="reset-tripB" data-reset="tripB" class="button button-ghost small" disabled>Reset B</button></div>
+            <div class="trip-grid">
+              <div class="metric"><span class="caption">DISTANCE</span><div><strong id="tripB-distance">—</strong><span class="stat-distance-unit">km</span></div></div>
+              <div class="metric"><span class="caption">DRIVING TIME</span><div><strong class="time" id="tripB-time">—</strong></div></div>
+              <div class="metric"><span class="caption">AVG SPEED</span><div><strong id="tripB-average">—</strong><span class="stat-speed-unit">km/h</span></div></div>
+              <div class="metric"><span class="caption">TOP SPEED</span><div><strong id="tripB-top">—</strong><span class="stat-speed-unit">km/h</span></div></div>
+              <div class="metric g-metric"><span class="caption">AVG G</span><div><strong id="tripB-g-average">—</strong><span>G</span></div></div>
+              <div class="metric g-metric"><span class="caption">PEAK G</span><div><strong id="tripB-g-peak">—</strong><span>G</span></div></div>
+
+            </div>
+          </section>
+          <section class="instrument-page trip-card notch" aria-label="Lifetime statistics">
+            <div class="trip-heading"><h2>LIFETIME</h2><button id="reset-lifetime" data-reset="lifetime" class="button button-ghost small" disabled>Reset stats</button></div>
+            <div class="trip-grid">
+              <div class="metric"><span class="caption">AVG SPEED</span><div><strong id="lifetime-average">—</strong><span class="stat-speed-unit">km/h</span></div></div>
+              <div class="metric"><span class="caption">TOP SPEED</span><div><strong id="lifetime-top">—</strong><span class="stat-speed-unit">km/h</span></div></div>
+              <div class="metric g-metric"><span class="caption">AVG G</span><div><strong id="lifetime-g-average">—</strong><span>G</span></div></div>
+              <div class="metric g-metric"><span class="caption">PEAK G</span><div><strong id="lifetime-g-peak">—</strong><span>G</span></div></div>
+
+              <div class="metric"><span class="caption">DISTANCE SINCE RESET</span><div><strong id="lifetime-distance">—</strong><span class="stat-distance-unit">km</span></div></div>
+              <div class="metric"><span class="caption">DRIVING TIME</span><div><strong class="time" id="lifetime-time">—</strong></div></div>
+            </div>
+          </section>
+        </div>
+        <div class="pager-indicator"><span id="page-label" aria-live="polite">ODOMETER</span><span class="page-dots" aria-hidden="true"><i class="active"></i><i></i><i></i><i></i></span><span>SWIPE ↔</span></div>
+      </div>
+      <div class="control-strip">
+        <button class="button button-ghost unit-button" id="units-button" aria-label="Switch distance units to miles">KM / MI <span id="units-highlight">KM</span></button>
+        <button class="button primary" id="tracking-button"><span aria-hidden="true" id="tracking-icon">+</span><span id="tracking-label">Add vehicle</span></button>
+      </div>
+      <p class="status-notice" id="notice" hidden role="alert"></p>
+    </main>
+
+    <footer class="footer"><span><span class="local-dot"></span> LOCAL STORAGE</span><span>GPS estimates · check posted signs</span></footer>
+  </div>
+
+  <dialog id="menu-dialog" aria-labelledby="menu-title">
+    <div class="dialog-heading"><h2 id="menu-title">VEHICLES</h2><button class="button button-ghost square" data-close="menu-dialog" aria-label="Close menu">×</button></div>
+    <div id="vehicle-list" class="vehicle-list"></div>
+    <button id="add-vehicle" class="button full">+ ADD VEHICLE</button>
+    <button id="maintenance-settings" class="button button-ghost full">MAINTENANCE REMINDER</button>
+    <div class="rule"></div>
+    <h3>Settings</h3>
+    <label class="setting-row"><span>Distance units</span><select id="unit-select"><option value="km">Kilometers</option><option value="mi">Miles</option></select></label>
+    <label class="setting-row"><span>Display</span><select id="theme-select"><option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option></select></label>
+    <label class="setting-row"><span>G-force sensor</span><input type="checkbox" id="motion-toggle"></label>
+    <label class="setting-row"><span>Online road lookup</span><input type="checkbox" id="road-toggle"></label>
+    <p class="dialog-note">When enabled, current coordinates are sent to the OpenStreetMap Overpass service to look up road names and mapped speed limits. They may be inaccurate or missing. Tracking and all saved vehicle data remain local.</p>
+    <div class="rule"></div>
+    <button id="export-button" class="button button-ghost full">↓ EXPORT ALL DATA · JSON</button>
+    <button id="install-button" class="button button-ghost full" hidden>INSTALL APP</button>
+    <p class="dialog-note">For accurate tracking, keep the app open and visible. On supported devices the screen stays awake while tracking. Add to Home Screen from your browser menu to install.</p>
+  </dialog>
+
+  <dialog id="vehicle-dialog" aria-labelledby="vehicle-dialog-title">
+    <form id="vehicle-form">
+      <div class="dialog-heading"><h2 id="vehicle-dialog-title">ADD VEHICLE</h2><button type="button" class="button button-ghost square" data-close="vehicle-dialog" aria-label="Close">×</button></div>
+      <label class="form-field">Vehicle name<input maxlength="40" id="vehicle-input" required placeholder="e.g. Daily driver"></label>
+      <label class="form-field">Vehicle type<select id="kind-input"><option>Car</option><option>Motorcycle</option><option>Van</option><option>Other</option></select></label>
+      <label class="form-field" id="start-field"><span>Starting odometer (<span id="form-distance-unit">km</span>)</span><input id="start-input" type="number" min="0" max="999999999" step="any" inputmode="decimal" required value="0"><span class="dialog-note" id="start-note">Your current vehicle odometer reading. New GPS distance is added to this number.</span></label>
+      <p id="form-error" class="error-text" role="alert" hidden></p>
+      <div class="form-actions"><button type="button" class="button button-ghost" data-close="vehicle-dialog">Cancel</button><button class="button primary" type="submit">Save vehicle</button></div>
+      <button type="button" class="button button-ghost delete-button" id="delete-vehicle" hidden>Delete vehicle</button>
+    </form>
+  </dialog>
+
+  <dialog id="maintenance-dialog" aria-labelledby="maintenance-title">
+    <form id="maintenance-form">
+      <div class="dialog-heading"><h2 id="maintenance-title">MAINTENANCE</h2><button type="button" class="button button-ghost square" data-close="maintenance-dialog" aria-label="Close">×</button></div>
+      <p id="maintenance-vehicle" class="dialog-note"></p>
+      <label class="setting-row"><span>Service reminder</span><input type="checkbox" id="maintenance-enabled"></label>
+      <div id="maintenance-fields">
+        <label class="form-field"><span>Distance interval (<span id="maintenance-unit">km</span>)</span><input id="maintenance-distance" type="number" min="0" max="999999999" step="any" inputmode="decimal" placeholder="0 = disabled"></label>
+        <label class="form-field">Time interval (days)<input id="maintenance-days" type="number" min="0" max="36500" step="1" inputmode="numeric" placeholder="0 = disabled"></label>
+        <label class="form-field">Last service date<input id="maintenance-date" type="date"></label>
+        <label class="form-field"><span>Odometer at last service (<span id="maintenance-odo-unit">km</span>)</span><input id="maintenance-odo" type="number" min="0" step="any" inputmode="decimal"></label>
+        <p class="dialog-note">The reminder becomes due when either enabled interval is reached. Set either interval to zero to disable it.</p>
+        <p id="maintenance-current" class="dialog-note"></p>
+        <button type="button" class="button button-ghost full" id="maintenance-service">Mark serviced today</button>
+      </div>
+      <p id="maintenance-error" class="error-text" role="alert" hidden></p>
+      <div class="form-actions"><button type="button" class="button button-ghost" data-close="maintenance-dialog">Cancel</button><button type="submit" class="button primary">Save reminder</button></div>
+    </form>
+  </dialog>
+
+  <dialog id="confirm-dialog" aria-labelledby="confirm-title">
+    <div class="dialog-heading"><h2 id="confirm-title">CONFIRM</h2></div>
+    <p id="confirm-message"></p>
+    <div class="form-actions"><button class="button button-ghost" id="confirm-cancel">Cancel</button><button class="button primary" id="confirm-ok">Confirm</button></div>
+  </dialog>
+  <noscript>This app requires JavaScript to access GPS and store vehicle data.</noscript>
+</body>
+</html>
