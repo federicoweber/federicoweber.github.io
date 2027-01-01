@@ -1,6 +1,6 @@
 // Optional road enrichment. A request sends current coordinates to Overpass;
 // no coordinates, map history, or responses are persisted by this app.
-import { distanceBetween, toSpeed } from "./tracker.js?v=83eda8a5409543fb";
+import { distanceBetween, toSpeed } from "./tracker.js?v=6f1d3d2a49a1b9fa";
 
 export const OVERPASS_URL = "https://overpass-api.de/api/interpreter";
 export const LOOKUP_INTERVAL_MS = 20000;

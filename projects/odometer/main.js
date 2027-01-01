@@ -1,11 +1,11 @@
-import { GPSTracker, toFix, toDistance, fromDistance, toSpeed, distanceBetween, TRACKING } from "./tracker.js?v=83eda8a5409543fb";
-import { activeVehicle, addVehicle, averageG, averageSpeed, emptyState, exportData, importData, loadState, makeVehicle, recordMotion, recordSample, resetStats, saveState, selectVehicle, STAT_KEYS, STORAGE_KEY, DEFAULT_UNIT, updateVehicle } from "./store.js?v=83eda8a5409543fb";
-import { lookupRoadArea, matchRoad, ROAD_AREA_RADIUS, LOOKUP_INTERVAL_MS, parseSpeedLimit, parseSpeedLimitMps, roadStillCurrent, speedSeverity } from "./road.js?v=83eda8a5409543fb";
+import { GPSTracker, toFix, toDistance, fromDistance, toSpeed, distanceBetween, TRACKING } from "./tracker.js?v=6f1d3d2a49a1b9fa";
+import { activeVehicle, addVehicle, averageG, averageSpeed, emptyState, exportData, importData, loadState, makeVehicle, recordMotion, recordSample, resetStats, saveState, selectVehicle, STAT_KEYS, STORAGE_KEY, DEFAULT_UNIT, updateVehicle } from "./store.js?v=6f1d3d2a49a1b9fa";
+import { lookupRoadArea, matchRoad, ROAD_AREA_RADIUS, LOOKUP_INTERVAL_MS, parseSpeedLimit, parseSpeedLimitMps, roadStillCurrent, speedSeverity } from "./road.js?v=6f1d3d2a49a1b9fa";
 
-import { emptyReminder, localDate, validateReminder, reminderStatus } from "./maintenance.js?v=83eda8a5409543fb";
-import { drawMiniMap } from "./minimap.js?v=83eda8a5409543fb";
-import { MotionTracker } from "./motion.js?v=83eda8a5409543fb";
-import { viewportDimensions } from "./viewport.js?v=83eda8a5409543fb";
+import { emptyReminder, localDate, validateReminder, reminderStatus } from "./maintenance.js?v=6f1d3d2a49a1b9fa";
+import { drawMiniMap } from "./minimap.js?v=6f1d3d2a49a1b9fa";
+import { MotionTracker } from "./motion.js?v=6f1d3d2a49a1b9fa";
+import { viewportDimensions, PANELS, wrapPanel, readPanel, savePanel } from "./viewport.js?v=6f1d3d2a49a1b9fa";
 
 const $ = id => document.getElementById(id);
 const tracker = new GPSTracker();
@@ -510,19 +510,24 @@ setInterval(() => {
     gpsStatus = "stale"; gpsDetail = "GPS fix lost. Distance not recorded."; speed = null; lastFix = null; tracker.reset(); lastGoodAt = 0; clearRoad(); render();
   } else if (lastFix) { expireRoad(lastFix); render(); }
 }, 1000);
-const pager=$("instrument-pager"), viewNames=["ODOMETER","TRIP A","TRIP B"];
+const pager=$("instrument-pager"), viewNames=PANELS;
 let viewIndex=0, swipeStart=null;
+try { viewIndex=readPanel(localStorage); } catch {}
 const dashboard=$("dashboard");
 function indicateView(index) {
-  viewIndex=Math.max(0,Math.min(viewNames.length-1,index));
+  viewIndex=wrapPanel(index);
+  try { savePanel(localStorage,viewIndex); } catch {}
   $("page-label").textContent=viewNames[viewIndex];
   document.querySelectorAll(".page-dots i").forEach((dot,i)=>dot.classList.toggle("active",i===viewIndex));
   Array.from(pager.children).forEach((page,i)=>{page.inert=i!==viewIndex;page.setAttribute("aria-hidden",String(i!==viewIndex));});
 }
 function goView(index) {
-  index=Math.max(0,Math.min(viewNames.length-1,index));
-  pager.scrollTo({left:index*pager.clientWidth,behavior:window.matchMedia("(prefers-reduced-motion: reduce)").matches?"instant":"smooth"});
-  indicateView(index);
+  const next=wrapPanel(index);
+  const wraps=index!==next;
+  // At the seam, jump to the matching panel instead of visibly traversing
+  // the intervening panels in the wrong direction.
+  pager.scrollTo({left:next*pager.clientWidth,behavior:wraps||window.matchMedia("(prefers-reduced-motion: reduce)").matches?"instant":"smooth"});
+  indicateView(next);
 }
 dashboard.addEventListener("keydown",e=>{if(e.key==="ArrowLeft"||e.key==="ArrowRight"){e.preventDefault();goView(viewIndex+(e.key==="ArrowRight"?1:-1));}});
 $("app").addEventListener("pointerdown",e=>{
@@ -563,7 +568,8 @@ window.addEventListener("resize", scheduleViewportFit, {passive:true});
 window.visualViewport?.addEventListener("resize", scheduleViewportFit, {passive:true});
 window.addEventListener("orientationchange", scheduleViewportFit, {passive:true});
 window.addEventListener("pageshow", scheduleViewportFit, {passive:true});
-indicateView(0);
+indicateView(viewIndex);
+pager.scrollTo({left:viewIndex*pager.clientWidth,behavior:"instant"});
 playPowerOn();
 const release = document.querySelector('meta[name="fwd-release"]')?.content || "dev-v1";
 $("release-label").textContent = release === "dev-v1" ? "DEV" : release.slice(0,8);

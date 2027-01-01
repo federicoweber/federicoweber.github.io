@@ -1,5 +1,5 @@
-import { fromDistance } from "./tracker.js?v=83eda8a5409543fb";
-import { emptyReminder, validateReminder } from "./maintenance.js?v=83eda8a5409543fb";
+import { fromDistance } from "./tracker.js?v=6f1d3d2a49a1b9fa";
+import { emptyReminder, validateReminder } from "./maintenance.js?v=6f1d3d2a49a1b9fa";
 
 export const STORAGE_KEY = "fwd.speedometer.v1";
 export const SCHEMA_VERSION = 4;
