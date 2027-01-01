@@ -3,20 +3,24 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=contain">
-  <meta name="fwd-release" content="6f1d3d2a49a1b9fa">
+  <meta name="fwd-release" content="75795e9a244000fc">
   <meta name="theme-color" content="#6e6a63">
   <meta name="description" content="A local-first GPS speedometer and multi-vehicle odometer.">
   <title>Odometer — FWD</title>
   <link rel="manifest" href="./manifest.webmanifest">
   <link rel="icon" href="./assets/icon-192.png">
   <link rel="apple-touch-icon" href="./assets/icon-192.png">
-  <link rel="stylesheet" href="./style.css?v=6f1d3d2a49a1b9fa">
-  <script type="module" src="./main.js?v=6f1d3d2a49a1b9fa"></script>
+  <link rel="stylesheet" href="./style.css?v=75795e9a244000fc">
+  <script type="module" src="./main.js?v=75795e9a244000fc"></script>
 </head>
 <body>
   <div id="app">
     <header class="vehicle-strip">
-      <div class="vehicle-button"><span class="vehicle-name" id="vehicle-name">Select vehicle</span></div>
+      <button type="button" id="vehicle-button" class="vehicle-button" aria-expanded="false" aria-controls="vehicle-dropdown"><span class="vehicle-name" id="vehicle-name">Select vehicle</span><span class="vehicle-chevron" aria-hidden="true"></span></button>
+      <div id="vehicle-dropdown" class="vehicle-dropdown" hidden>
+        <div id="quick-vehicle-list" class="quick-vehicle-list" role="group" aria-label="Saved vehicles"></div>
+        <button type="button" id="quick-add-vehicle" class="button full">+ ADD VEHICLE</button>
+      </div>
       <div class="dash-status">
         <span class="network" id="network"><i class="indicator"></i><span id="network-text">OFFLINE</span></span>
         <span class="gps-state" id="gps-state"><i class="indicator"></i><span id="gps-text">STANDBY</span></span>

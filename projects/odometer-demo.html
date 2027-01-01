@@ -49,8 +49,18 @@ button,select,.caption,h2,h3,.form-field,.setting-row{font-weight:680;letter-spa
    clearance if a standalone browser reports additional device insets. */
 #app{width:100%;min-width:0;max-width:850px;height:100vh;height:var(--viewport-height,100dvh);margin-inline:auto;padding:calc(8px + env(safe-area-inset-top,0px)) calc(12px + env(safe-area-inset-right,0px)) calc(8px + env(safe-area-inset-bottom,0px)) calc(12px + env(safe-area-inset-left,0px));display:flex;flex-direction:column;touch-action:pan-y pinch-zoom;min-height:0}
 #app>*{min-width:0}
-.vehicle-strip{display:grid;grid-template-columns:minmax(0,1fr) auto 44px;align-items:center;gap:10px;padding:2px clamp(6px,2vw,12px) 8px;border-bottom:1px solid var(--line);flex-shrink:0}
-.vehicle-button{flex:1;min-width:0;display:flex;align-items:center}
+.vehicle-strip{position:relative;z-index:2;display:grid;grid-template-columns:minmax(0,1fr) auto 44px;align-items:center;gap:10px;padding:2px clamp(6px,2vw,12px) 8px;border-bottom:1px solid var(--line);flex-shrink:0}
+.vehicle-button{min-width:0;min-height:44px;width:100%;display:flex;align-items:center;justify-content:flex-start;gap:9px;background:transparent;border:0;padding:0;text-align:left;font-weight:400;letter-spacing:0}
+.vehicle-chevron{flex:none;width:8px;height:8px;border-right:2px solid currentColor;border-bottom:2px solid currentColor;transform:rotate(45deg) translateY(-2px);margin-right:3px}
+.vehicle-button[aria-expanded="true"] .vehicle-chevron{transform:rotate(225deg) translate(-2px,-1px)}
+.vehicle-dropdown{position:absolute;top:100%;left:0;right:0;width:min(100%,420px);z-index:1;background:var(--surface);border:1px solid var(--foreground);box-shadow:0 8px 24px #16150f55;padding:8px;display:flex;flex-direction:column;gap:8px;max-height:min(440px,calc(var(--viewport-height,100dvh) - 96px - env(safe-area-inset-top,0px) - env(safe-area-inset-bottom,0px)));}
+.quick-vehicle-list{display:flex;flex-direction:column;gap:4px;min-height:0;overflow-y:auto;overscroll-behavior:contain}
+.quick-vehicle-list:empty{display:none}
+.quick-vehicle-list .vehicle-select{flex:0 0 auto;min-height:48px;flex-direction:row;align-items:center;justify-content:space-between;gap:8px;clip-path:none;padding:9px 11px}
+.quick-vehicle-list .vehicle-select>span:first-child{display:grid;gap:4px;min-width:0}
+.quick-vehicle-list .vehicle-select .quick-vehicle-name{font-family:var(--font-display);font-size:15px;font-weight:400;letter-spacing:0}
+.quick-vehicle-list .vehicle-check{flex:none;font-size:16px}
+#quick-add-vehicle{flex:none}
 .vehicle-name{font-family:var(--font-display);font-size:clamp(16px,4.4vw,30px);line-height:1.13;text-transform:uppercase;min-width:0;max-width:100%;overflow:hidden;overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2}
 .dash-status{display:grid;grid-template-columns:auto auto;gap:3px 6px;align-items:center;justify-items:end;white-space:nowrap}
 .network,.gps-state{display:flex;align-items:center;gap:5px;font-size:10px;font-weight:700}
@@ -714,6 +724,8 @@ let seeded=addVehicle({...emptyState(),roadLookup:true},makeVehicle({name:"Demo 
 seeded=recordSample(seeded,"demo-roadster",{meters:11.7*METERS_PER_MILE,drivingMs:720000,speed:87*METERS_PER_MILE/3600});
 seeded=recordMotion(seeded,"demo-roadster",{gSampleMs:720000,gIntegral:720000*.28,peakG:.71});
 seeded=updateVehicle(seeded,"demo-roadster",{tripB:{...emptyStats(),distanceMeters:4.2*METERS_PER_MILE,timedDistanceMeters:4.2*METERS_PER_MILE,drivingMs:320000,topSpeedMps:78*METERS_PER_MILE/3600,gSampleMs:320000,gIntegral:320000*.21,peakG:.58}});
+seeded=addVehicle(seeded,makeVehicle({name:"Demo Motorcycle",kind:"Motorcycle",start:4200,unit:"mi"},"demo-motorcycle"));
+seeded=selectVehicle(seeded,"demo-roadster");
 saveState(demoStorage,seeded);
 let demoDistance=85,demoMph=65,demoSeconds=0,demoTarget=null,demoTimer=null;
 const demoSlider=document.getElementById("demo-speed");
@@ -1008,6 +1020,7 @@ function startGPS() {
 }
 
 function openVehicleMenu() {
+  closeVehicleDropdown(false);
   renderVehicleList();
   $("theme-select").value = state.theme || "system";
   $("motion-toggle").checked = state.motionEnabled; $("motion-toggle").disabled = storageBlocked;
@@ -1018,6 +1031,48 @@ function openVehicleMenu() {
   if (!$("menu-dialog").open) $("menu-dialog").showModal();
 }
 function closeMenu() { if ($("menu-dialog").open) $("menu-dialog").close(); }
+function switchVehicle(id) {
+  if (storageBlocked || !state.vehicles.some(v => v.id === id)) return false;
+  if (id !== state.selectedVehicleId) {
+    if (tracking) stopGPS("standby", "Vehicle changed. Start GPS to record this vehicle.");
+    if (!commit(selectVehicle(state, id))) return false;
+    paused = false; gpsStatus = "standby"; gpsDetail = "Ready to track. Start GPS when you are ready.";
+  }
+  render();
+  return true;
+}
+function renderQuickVehicleList() {
+  const list = $("quick-vehicle-list"); list.replaceChildren();
+  for (const v of state.vehicles) {
+    const select = document.createElement("button");
+    const selected = v.id === state.selectedVehicleId;
+    select.className = "button vehicle-select" + (selected ? " selected" : "");
+    select.type = "button"; select.disabled = storageBlocked;
+    select.setAttribute("aria-pressed", String(selected));
+    const content = document.createElement("span");
+    const name = document.createElement("span"); name.className = "quick-vehicle-name"; name.textContent = v.name;
+    const meta = document.createElement("span"); meta.className = "vehicle-meta";
+    meta.textContent = v.kind + " · " + formatDistance(v.startMeters + v.trackedMeters, v.unit) + " " + v.unit;
+    content.append(name, meta); select.append(content);
+    if (selected) {
+      const check = document.createElement("span"); check.className = "vehicle-check"; check.textContent = "✓"; check.setAttribute("aria-hidden", "true"); select.append(check);
+    }
+    select.addEventListener("click", () => { if (switchVehicle(v.id)) closeVehicleDropdown(); });
+    list.append(select);
+  }
+  $("quick-add-vehicle").disabled = storageBlocked;
+}
+function closeVehicleDropdown(restoreFocus = true) {
+  if ($("vehicle-dropdown").hidden) return;
+  $("vehicle-dropdown").hidden = true;
+  $("vehicle-button").setAttribute("aria-expanded", "false");
+  if (restoreFocus) $("vehicle-button").focus();
+}
+function openVehicleDropdown() {
+  renderQuickVehicleList();
+  $("vehicle-dropdown").hidden = false;
+  $("vehicle-button").setAttribute("aria-expanded", "true");
+}
 function renderVehicleList() {
   const list = $("vehicle-list"); list.replaceChildren();
   if (!state.vehicles.length) {
@@ -1032,12 +1087,7 @@ function renderVehicleList() {
     const meta = document.createElement("span"); meta.className = "vehicle-meta"; meta.textContent = v.kind + " · " + formatDistance(v.startMeters + v.trackedMeters, v.unit) + " " + v.unit;
     select.append(title, meta);
     select.addEventListener("click", () => {
-      if (v.id !== state.selectedVehicleId) {
-        if (tracking) stopGPS("standby", "Vehicle changed. Start GPS to record this vehicle.");
-        if (!commit(selectVehicle(state, v.id))) return;
-        paused = false; gpsStatus = "standby"; gpsDetail = "Ready to track. Start GPS when you are ready.";
-      }
-      closeMenu(); render();
+      if (switchVehicle(v.id)) closeMenu();
     });
     const edit = document.createElement("button"); edit.className = "button button-ghost"; edit.type = "button"; edit.textContent = "Edit"; edit.disabled = storageBlocked;
     edit.setAttribute("aria-label", "Edit " + v.name);
@@ -1077,6 +1127,17 @@ function disableRoadLookup() {
   if (commit({ ...state, roadLookup: false })) { clearRoad("disabled"); render(); }
 }
 $("menu-button").addEventListener("click", openVehicleMenu);
+$("vehicle-button").addEventListener("click", () => { if ($("vehicle-dropdown").hidden) openVehicleDropdown(); else closeVehicleDropdown(); });
+$("quick-add-vehicle").addEventListener("click", () => { closeVehicleDropdown(); openVehicleForm(); });
+document.addEventListener("pointerdown", e => {
+  if (!e.target.closest("#vehicle-button,#vehicle-dropdown")) closeVehicleDropdown(false);
+});
+document.addEventListener("focusin", e => {
+  if (!e.target.closest("#vehicle-button,#vehicle-dropdown")) closeVehicleDropdown(false);
+});
+document.addEventListener("keydown", e => {
+  if (e.key === "Escape" && !$("vehicle-dropdown").hidden) { e.preventDefault(); closeVehicleDropdown(); }
+});
 $("vehicle-unit").addEventListener("change", e => { $("form-distance-unit").textContent = e.target.value; });
 $("add-vehicle").addEventListener("click", () => { closeMenu(); openVehicleForm(); });
 document.querySelectorAll("[data-close]").forEach(button => button.addEventListener("click", () => $(button.dataset.close).close()));
@@ -1206,7 +1267,7 @@ document.addEventListener("visibilitychange", () => {
 window.addEventListener("storage", e => {
   if (e.key !== STORAGE_KEY && e.key !== null) return;
   if (tracking) { endMotion(false); stopGPS("standby", "Vehicle data changed in another tab. Start GPS again."); }
-  try { state = loadState(demoStorage); storageBlocked = false; clearRoad(); render(); if ($("menu-dialog").open) renderVehicleList(); }
+  try { state = loadState(demoStorage); storageBlocked = false; clearRoad(); render(); if ($("menu-dialog").open) renderVehicleList(); closeVehicleDropdown(false); }
   catch { storageBlocked = true; showNotice("Vehicle data changed to an invalid format in another tab. Existing data has not been overwritten."); render(); }
 });
 setInterval(() => {
@@ -1237,7 +1298,7 @@ function goView(index) {
 }
 dashboard.addEventListener("keydown",e=>{if(e.key==="ArrowLeft"||e.key==="ArrowRight"){e.preventDefault();goView(viewIndex+(e.key==="ArrowRight"?1:-1));}});
 $("app").addEventListener("pointerdown",e=>{
-  if(!e.isPrimary || e.button!==0 || e.target.closest("button,a,input,select,dialog"))return;
+  if(!e.isPrimary || e.button!==0 || e.target.closest("button,a,input,select,dialog,#vehicle-dropdown"))return;
   swipeStart={x:e.clientX,y:e.clientY,id:e.pointerId};
   try { $("app").setPointerCapture(e.pointerId); } catch {}
 });
@@ -1331,7 +1392,11 @@ startGPS();
 <body>
   <div id="app">
     <header class="vehicle-strip">
-      <div class="vehicle-button"><span class="vehicle-name" id="vehicle-name">Select vehicle</span></div>
+      <button type="button" id="vehicle-button" class="vehicle-button" aria-expanded="false" aria-controls="vehicle-dropdown"><span class="vehicle-name" id="vehicle-name">Select vehicle</span><span class="vehicle-chevron" aria-hidden="true"></span></button>
+      <div id="vehicle-dropdown" class="vehicle-dropdown" hidden>
+        <div id="quick-vehicle-list" class="quick-vehicle-list" role="group" aria-label="Saved vehicles"></div>
+        <button type="button" id="quick-add-vehicle" class="button full">+ ADD VEHICLE</button>
+      </div>
       <div class="dash-status">
         <span class="network" id="network"><i class="indicator"></i><span id="network-text">OFFLINE</span></span>
         <span class="gps-state" id="gps-state"><i class="indicator"></i><span id="gps-text">STANDBY</span></span>

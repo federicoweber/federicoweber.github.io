@@ -1,11 +1,11 @@
-import { GPSTracker, toFix, toDistance, fromDistance, toSpeed, distanceBetween, TRACKING } from "./tracker.js?v=6f1d3d2a49a1b9fa";
-import { activeVehicle, addVehicle, averageG, averageSpeed, emptyState, exportData, importData, loadState, makeVehicle, recordMotion, recordSample, resetStats, saveState, selectVehicle, STAT_KEYS, STORAGE_KEY, DEFAULT_UNIT, updateVehicle } from "./store.js?v=6f1d3d2a49a1b9fa";
-import { lookupRoadArea, matchRoad, ROAD_AREA_RADIUS, LOOKUP_INTERVAL_MS, parseSpeedLimit, parseSpeedLimitMps, roadStillCurrent, speedSeverity } from "./road.js?v=6f1d3d2a49a1b9fa";
+import { GPSTracker, toFix, toDistance, fromDistance, toSpeed, distanceBetween, TRACKING } from "./tracker.js?v=75795e9a244000fc";
+import { activeVehicle, addVehicle, averageG, averageSpeed, emptyState, exportData, importData, loadState, makeVehicle, recordMotion, recordSample, resetStats, saveState, selectVehicle, STAT_KEYS, STORAGE_KEY, DEFAULT_UNIT, updateVehicle } from "./store.js?v=75795e9a244000fc";
+import { lookupRoadArea, matchRoad, ROAD_AREA_RADIUS, LOOKUP_INTERVAL_MS, parseSpeedLimit, parseSpeedLimitMps, roadStillCurrent, speedSeverity } from "./road.js?v=75795e9a244000fc";
 
-import { emptyReminder, localDate, validateReminder, reminderStatus } from "./maintenance.js?v=6f1d3d2a49a1b9fa";
-import { drawMiniMap } from "./minimap.js?v=6f1d3d2a49a1b9fa";
-import { MotionTracker } from "./motion.js?v=6f1d3d2a49a1b9fa";
-import { viewportDimensions, PANELS, wrapPanel, readPanel, savePanel } from "./viewport.js?v=6f1d3d2a49a1b9fa";
+import { emptyReminder, localDate, validateReminder, reminderStatus } from "./maintenance.js?v=75795e9a244000fc";
+import { drawMiniMap } from "./minimap.js?v=75795e9a244000fc";
+import { MotionTracker } from "./motion.js?v=75795e9a244000fc";
+import { viewportDimensions, PANELS, wrapPanel, readPanel, savePanel } from "./viewport.js?v=75795e9a244000fc";
 
 const $ = id => document.getElementById(id);
 const tracker = new GPSTracker();
@@ -302,6 +302,7 @@ function startGPS() {
 }
 
 function openVehicleMenu() {
+  closeVehicleDropdown(false);
   renderVehicleList();
   $("theme-select").value = state.theme || "system";
   $("motion-toggle").checked = state.motionEnabled; $("motion-toggle").disabled = storageBlocked;
@@ -312,6 +313,48 @@ function openVehicleMenu() {
   if (!$("menu-dialog").open) $("menu-dialog").showModal();
 }
 function closeMenu() { if ($("menu-dialog").open) $("menu-dialog").close(); }
+function switchVehicle(id) {
+  if (storageBlocked || !state.vehicles.some(v => v.id === id)) return false;
+  if (id !== state.selectedVehicleId) {
+    if (tracking) stopGPS("standby", "Vehicle changed. Start GPS to record this vehicle.");
+    if (!commit(selectVehicle(state, id))) return false;
+    paused = false; gpsStatus = "standby"; gpsDetail = "Ready to track. Start GPS when you are ready.";
+  }
+  render();
+  return true;
+}
+function renderQuickVehicleList() {
+  const list = $("quick-vehicle-list"); list.replaceChildren();
+  for (const v of state.vehicles) {
+    const select = document.createElement("button");
+    const selected = v.id === state.selectedVehicleId;
+    select.className = "button vehicle-select" + (selected ? " selected" : "");
+    select.type = "button"; select.disabled = storageBlocked;
+    select.setAttribute("aria-pressed", String(selected));
+    const content = document.createElement("span");
+    const name = document.createElement("span"); name.className = "quick-vehicle-name"; name.textContent = v.name;
+    const meta = document.createElement("span"); meta.className = "vehicle-meta";
+    meta.textContent = v.kind + " · " + formatDistance(v.startMeters + v.trackedMeters, v.unit) + " " + v.unit;
+    content.append(name, meta); select.append(content);
+    if (selected) {
+      const check = document.createElement("span"); check.className = "vehicle-check"; check.textContent = "✓"; check.setAttribute("aria-hidden", "true"); select.append(check);
+    }
+    select.addEventListener("click", () => { if (switchVehicle(v.id)) closeVehicleDropdown(); });
+    list.append(select);
+  }
+  $("quick-add-vehicle").disabled = storageBlocked;
+}
+function closeVehicleDropdown(restoreFocus = true) {
+  if ($("vehicle-dropdown").hidden) return;
+  $("vehicle-dropdown").hidden = true;
+  $("vehicle-button").setAttribute("aria-expanded", "false");
+  if (restoreFocus) $("vehicle-button").focus();
+}
+function openVehicleDropdown() {
+  renderQuickVehicleList();
+  $("vehicle-dropdown").hidden = false;
+  $("vehicle-button").setAttribute("aria-expanded", "true");
+}
 function renderVehicleList() {
   const list = $("vehicle-list"); list.replaceChildren();
   if (!state.vehicles.length) {
@@ -326,12 +369,7 @@ function renderVehicleList() {
     const meta = document.createElement("span"); meta.className = "vehicle-meta"; meta.textContent = v.kind + " · " + formatDistance(v.startMeters + v.trackedMeters, v.unit) + " " + v.unit;
     select.append(title, meta);
     select.addEventListener("click", () => {
-      if (v.id !== state.selectedVehicleId) {
-        if (tracking) stopGPS("standby", "Vehicle changed. Start GPS to record this vehicle.");
-        if (!commit(selectVehicle(state, v.id))) return;
-        paused = false; gpsStatus = "standby"; gpsDetail = "Ready to track. Start GPS when you are ready.";
-      }
-      closeMenu(); render();
+      if (switchVehicle(v.id)) closeMenu();
     });
     const edit = document.createElement("button"); edit.className = "button button-ghost"; edit.type = "button"; edit.textContent = "Edit"; edit.disabled = storageBlocked;
     edit.setAttribute("aria-label", "Edit " + v.name);
@@ -371,6 +409,17 @@ function disableRoadLookup() {
   if (commit({ ...state, roadLookup: false })) { clearRoad("disabled"); render(); }
 }
 $("menu-button").addEventListener("click", openVehicleMenu);
+$("vehicle-button").addEventListener("click", () => { if ($("vehicle-dropdown").hidden) openVehicleDropdown(); else closeVehicleDropdown(); });
+$("quick-add-vehicle").addEventListener("click", () => { closeVehicleDropdown(); openVehicleForm(); });
+document.addEventListener("pointerdown", e => {
+  if (!e.target.closest("#vehicle-button,#vehicle-dropdown")) closeVehicleDropdown(false);
+});
+document.addEventListener("focusin", e => {
+  if (!e.target.closest("#vehicle-button,#vehicle-dropdown")) closeVehicleDropdown(false);
+});
+document.addEventListener("keydown", e => {
+  if (e.key === "Escape" && !$("vehicle-dropdown").hidden) { e.preventDefault(); closeVehicleDropdown(); }
+});
 $("vehicle-unit").addEventListener("change", e => { $("form-distance-unit").textContent = e.target.value; });
 $("add-vehicle").addEventListener("click", () => { closeMenu(); openVehicleForm(); });
 document.querySelectorAll("[data-close]").forEach(button => button.addEventListener("click", () => $(button.dataset.close).close()));
@@ -500,7 +549,7 @@ document.addEventListener("visibilitychange", () => {
 window.addEventListener("storage", e => {
   if (e.key !== STORAGE_KEY && e.key !== null) return;
   if (tracking) { endMotion(false); stopGPS("standby", "Vehicle data changed in another tab. Start GPS again."); }
-  try { state = loadState(localStorage); storageBlocked = false; clearRoad(); render(); if ($("menu-dialog").open) renderVehicleList(); }
+  try { state = loadState(localStorage); storageBlocked = false; clearRoad(); render(); if ($("menu-dialog").open) renderVehicleList(); closeVehicleDropdown(false); }
   catch { storageBlocked = true; showNotice("Vehicle data changed to an invalid format in another tab. Existing data has not been overwritten."); render(); }
 });
 setInterval(() => {
@@ -531,7 +580,7 @@ function goView(index) {
 }
 dashboard.addEventListener("keydown",e=>{if(e.key==="ArrowLeft"||e.key==="ArrowRight"){e.preventDefault();goView(viewIndex+(e.key==="ArrowRight"?1:-1));}});
 $("app").addEventListener("pointerdown",e=>{
-  if(!e.isPrimary || e.button!==0 || e.target.closest("button,a,input,select,dialog"))return;
+  if(!e.isPrimary || e.button!==0 || e.target.closest("button,a,input,select,dialog,#vehicle-dropdown"))return;
   swipeStart={x:e.clientX,y:e.clientY,id:e.pointerId};
   try { $("app").setPointerCapture(e.pointerId); } catch {}
 });
