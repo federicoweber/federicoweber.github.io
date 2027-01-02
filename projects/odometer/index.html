@@ -3,15 +3,15 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=contain">
-  <meta name="fwd-release" content="63c0717719945c94">
+  <meta name="fwd-release" content="11348213071b8de6">
   <meta name="theme-color" content="#6e6a63">
   <meta name="description" content="A local-first GPS speedometer and multi-vehicle odometer.">
   <title>Odometer — FWD</title>
   <link rel="manifest" href="./manifest.webmanifest">
   <link rel="icon" href="./assets/icon-192.png">
   <link rel="apple-touch-icon" href="./assets/icon-192.png">
-  <link rel="stylesheet" href="./style.css?v=63c0717719945c94">
-  <script type="module" src="./main.js?v=63c0717719945c94"></script>
+  <link rel="stylesheet" href="./style.css?v=11348213071b8de6">
+  <script type="module" src="./main.js?v=11348213071b8de6"></script>
 </head>
 <body>
   <div id="app">
@@ -31,7 +31,7 @@
     <main class="layout">
       <div class="cluster notch" id="dashboard" tabindex="0" aria-label="Dashboard. Swipe left or right, or use arrow keys, to change trip view.">
       <section class="speed-panel" aria-label="Speedometer">
-        <div class="panel-heading"><span class="caption">GROUND SPEED</span><div class="instrument-indicators"><span class="g-readout" title="Gravity-compensated phone acceleration"><span id="g-value">—</span> G</span></div></div>
+        <div class="panel-heading"><span class="caption">GROUND SPEED</span><div class="instrument-indicators"><button type="button" id="maintenance-indicator" class="service-indicator" hidden aria-label="Service reminder"><span class="service-symbol" aria-hidden="true">!</span></button><span class="g-readout" title="Gravity-compensated phone acceleration"><span id="g-value">—</span> G</span></div></div>
         <div class="speed-display">
           <div class="current-speed"><span id="speed-value" aria-live="off">—</span><span class="speed-secondary"><span id="limit-readout" class="limit-readout" title="Mapped speed limit" hidden><span class="speed-divider" aria-hidden="true">/</span><strong id="road-limit">—</strong></span><span id="speed-display-unit">mph</span></span></div>
         </div>
@@ -130,6 +130,7 @@
       <label class="form-field">Vehicle type<select id="kind-input"><option>Car</option><option>Motorcycle</option><option>Van</option><option>Other</option></select></label>
       <label class="form-field">Speed / distance units<select id="vehicle-unit"><option value="mi">mph · mi</option><option value="km">km/h · km</option></select></label>
       <label class="form-field" id="start-field"><span>Starting odometer (<span id="form-distance-unit">mi</span>)</span><input id="start-input" type="number" min="0" max="999999999" step="any" inputmode="decimal" required value="0"><span class="dialog-note" id="start-note">Your current vehicle odometer reading. New GPS distance is added to this number.</span></label>
+      <label class="form-field" id="odometer-edit-field" hidden><span>Current odometer (<span id="edit-distance-unit">mi</span>)</span><input id="odometer-edit-input" type="number" min="0" max="999999999" step="any" inputmode="decimal" disabled><span class="dialog-note" id="odometer-edit-note">Enter the vehicle's actual reading to include untracked mileage. Recorded trip statistics stay unchanged.</span></label>
       <p id="form-error" class="error-text" role="alert" hidden></p>
       <div class="form-actions"><button type="button" class="button button-ghost" data-close="vehicle-dialog">Cancel</button><button class="button primary" type="submit">Save vehicle</button></div>
       <button type="button" class="button button-ghost delete-button" id="delete-vehicle" hidden>Delete vehicle</button>

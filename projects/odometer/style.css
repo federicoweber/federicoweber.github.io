@@ -1,6 +1,6 @@
 @font-face {
   font-family: "FX300 Angular";
-  src: url("./assets/fonts/FX300-Angular.ttf?v=63c0717719945c94") format("truetype");
+  src: url("./assets/fonts/FX300-Angular.ttf?v=11348213071b8de6") format("truetype");
   font-display: swap;
   font-weight: 400;
 }
@@ -83,6 +83,10 @@ button,select,.caption,h2,h3,.form-field,.setting-row{font-weight:680;letter-spa
 .trip-heading .button,.instrument-indicators{flex:none}
 .speed-panel .panel-heading > .caption{font-family:var(--font-display);font-size:clamp(13px,3.8vw,21px);font-weight:400;letter-spacing:0;line-height:1.2}
 .instrument-indicators{display:flex;gap:8px;align-items:center}
+.service-indicator{display:grid;place-items:center;width:38px;min-width:38px;height:38px;border:0;background:transparent;color:var(--foreground);padding:0;cursor:pointer}
+.service-symbol{display:grid;place-items:end center;width:26px;height:24px;clip-path:polygon(50% 0,100% 100%,0 100%);background:var(--speed-warning);color:#17150e;font-size:18px;font-weight:900;line-height:21px;animation:service-flash 1.4s ease-in-out infinite}
+.service-indicator.due .service-symbol{background:var(--speed-danger);color:white}
+@keyframes service-flash{0%,100%{opacity:1}50%{opacity:.45}}
 .g-readout{border:1px solid var(--instrument-line);font-size:11px;padding:4px 6px;font-weight:650;font-variant-numeric:tabular-nums}
 .g-readout #g-value{font-family:var(--font-display);font-weight:400;font-size:16px}
 .speed-display{display:flex;flex:1 0 auto;min-width:0;align-items:center;justify-content:center;padding:5px 0 3px;container-type:inline-size}
@@ -145,7 +149,8 @@ button,select,.caption,h2,h3,.form-field,.setting-row{font-weight:680;letter-spa
 .attribution{font-size:9px;color:var(--muted);margin-top:3px}
 .attribution a{color:inherit}
 .maintenance-badge{border:1px solid var(--instrument-line);background:transparent;text-align:left;font-size:10px;padding:6px;min-height:30px}
-.maintenance-badge.due{background:var(--warning);color:#16150f}
+.maintenance-badge.soon{border-color:var(--speed-warning)}
+.maintenance-badge.due{border-color:var(--speed-danger)}
 .control-strip{display:flex;flex:none;min-width:0}
 .control-strip .primary{width:100%;min-height:46px}
 #tracking-label{font-family:var(--font-display);font-weight:400;font-size:clamp(15px,4vw,21px);letter-spacing:0}

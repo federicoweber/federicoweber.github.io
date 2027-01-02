@@ -1,11 +1,11 @@
-import { GPSTracker, toFix, toDistance, fromDistance, toSpeed, distanceBetween, TRACKING } from "./tracker.js?v=63c0717719945c94";
-import { activeVehicle, addVehicle, averageG, averageSpeed, emptyState, exportData, importData, loadState, makeVehicle, recordMotion, recordSample, resetStats, saveState, selectVehicle, STAT_KEYS, STORAGE_KEY, DEFAULT_UNIT, updateVehicle } from "./store.js?v=63c0717719945c94";
-import { lookupRoadArea, matchRoad, ROAD_AREA_RADIUS, LOOKUP_INTERVAL_MS, parseSpeedLimit, parseSpeedLimitMps, roadStillCurrent, speedSeverity } from "./road.js?v=63c0717719945c94";
+import { GPSTracker, toFix, toDistance, fromDistance, toSpeed, distanceBetween, TRACKING } from "./tracker.js?v=11348213071b8de6";
+import { activeVehicle, addVehicle, averageG, averageSpeed, emptyState, exportData, importData, loadState, makeVehicle, recordMotion, recordSample, resetStats, saveState, selectVehicle, STAT_KEYS, STORAGE_KEY, DEFAULT_UNIT, updateVehicle, setOdometer } from "./store.js?v=11348213071b8de6";
+import { lookupRoadArea, matchRoad, ROAD_AREA_RADIUS, LOOKUP_INTERVAL_MS, parseSpeedLimit, parseSpeedLimitMps, roadStillCurrent, speedSeverity } from "./road.js?v=11348213071b8de6";
 
-import { emptyReminder, localDate, reminderStatus, HOUR_MS, reminderFromDraft, maintenanceCycle, maintenanceAlerts } from "./maintenance.js?v=63c0717719945c94";
-import { drawMiniMap } from "./minimap.js?v=63c0717719945c94";
-import { MotionTracker } from "./motion.js?v=63c0717719945c94";
-import { viewportDimensions, PANELS, wrapPanel, readPanel, savePanel } from "./viewport.js?v=63c0717719945c94";
+import { emptyReminder, localDate, reminderStatus, HOUR_MS, reminderFromDraft, maintenanceCycle, maintenanceAlerts, odometerMeters } from "./maintenance.js?v=11348213071b8de6";
+import { drawMiniMap } from "./minimap.js?v=11348213071b8de6";
+import { MotionTracker } from "./motion.js?v=11348213071b8de6";
+import { viewportDimensions, PANELS, wrapPanel, readPanel, savePanel } from "./viewport.js?v=11348213071b8de6";
 
 const $ = id => document.getElementById(id);
 const tracker = new GPSTracker();
@@ -17,7 +17,7 @@ let state = emptyState(), storageBlocked = false;
 let watchId = null, tracking = false, paused = false, generation = 0, lastFix = null, lastGoodAt = 0, speed = null;
 let gpsStatus = "standby", gpsDetail = "Add a vehicle from the menu to begin.";
 let road = null, roadArea = null, roadFix = null, roadTime = 0, roadStatus = "disabled", pendingRoad = null, requestedAt = 0;
-let wakeLock = null, deferredInstall = null, editingId = null;
+let wakeLock = null, deferredInstall = null, editingId = null, odometerEdited = false, editorUnit = DEFAULT_UNIT;
 let confirmCallback = null;
 let notice = "";
 try { state = loadState(localStorage); } catch {
@@ -114,14 +114,20 @@ function renderRoad() {
 function renderMaintenance(vehicle) {
   const status = reminderStatus(vehicle);
   const badge = $("maintenance-badge");
+  const indicator = $("maintenance-indicator");
+  indicator.hidden = !status || !(status.soon || status.due);
+  indicator.classList.toggle("due", !!status?.due);
+  indicator.setAttribute("aria-label", status?.due ? "Service due. Review reminder" : "Service approaching. Review reminder");
+  indicator.title=status?.due?"Service due":"Service approaching";
   badge.hidden = !status;
   if (!status) return;
+  badge.classList.toggle("soon", status.soon);
   badge.classList.toggle("due", status.due);
   const labels = [];
   if (status.remainingMeters !== null) labels.push(formatDistance(Math.abs(status.remainingMeters)) + " " + selectedUnit() + (status.remainingMeters <= 0 ? " overdue" : " remaining"));
   if (status.remainingDays !== null) labels.push(Math.abs(status.remainingDays) + " d" + (status.remainingDays <= 0 ? " overdue" : " remaining"));
   if (status.remainingRunMs !== null) labels.push((Math.abs(status.remainingRunMs) / HOUR_MS).toFixed(1) + " h " + (status.remainingRunMs <= 0 ? "overdue" : "remaining"));
-  badge.textContent = (status.due ? "SERVICE DUE · " : "SERVICE · ") + labels.join(" / ");
+  badge.textContent = (status.due ? "SERVICE DUE · " : status.soon ? "SERVICE SOON · " : "SERVICE · ") + labels.join(" / ");
 }
 const MAINTENANCE_ALERT_KEY = "fwd.maintenance.alerts.v1";
 const maintenanceNotificationSupported = isSecureContext && "Notification" in window && "serviceWorker" in navigator;
@@ -193,9 +199,9 @@ function render() {
   renderMaintenance(v); renderMotion(); void checkMaintenanceNotifications();
   $("speed-display-unit").textContent = speedUnit();
   $("distance-unit").textContent = selectedUnit().toUpperCase();
-  $("odometer-value").textContent = v ? formatDistance(v.startMeters + v.trackedMeters) : "—";
+  $("odometer-value").textContent = v ? formatDistance(odometerMeters(v)) : "—";
   $("odometer-value").style.setProperty("--digits", Math.max(5,$("odometer-value").textContent.length));
-  $("odometer-detail").textContent = v ? formatDistance(v.startMeters) + " baseline · +" + formatDistance(v.trackedMeters) + " recorded" : "Starting reading + distance recorded";
+  $("odometer-detail").textContent = v ? formatDistance(v.trackedMeters) + " GPS recorded" + (v.manualAdjustmentMeters ? " · " + (v.manualAdjustmentMeters>0?"+":"−") + formatDistance(Math.abs(v.manualAdjustmentMeters)) + " manual" : "") : "Starting reading + distance recorded";
   renderStats(v);
   $("tracking-button").disabled = storageBlocked || !v;
   $("tracking-icon").textContent = tracking ? "Ⅱ" : "▶";
@@ -394,7 +400,7 @@ function renderQuickVehicleList() {
     const content = document.createElement("span");
     const name = document.createElement("span"); name.className = "quick-vehicle-name"; name.textContent = v.name;
     const meta = document.createElement("span"); meta.className = "vehicle-meta";
-    meta.textContent = v.kind + " · " + formatDistance(v.startMeters + v.trackedMeters, v.unit) + " " + v.unit;
+    meta.textContent = v.kind + " · " + formatDistance(odometerMeters(v), v.unit) + " " + v.unit;
     content.append(name, meta); select.append(content);
     if (selected) {
       const check = document.createElement("span"); check.className = "vehicle-check"; check.textContent = "✓"; check.setAttribute("aria-hidden", "true"); select.append(check);
@@ -426,7 +432,7 @@ function renderVehicleList() {
     select.type = "button"; select.disabled = storageBlocked;
     select.setAttribute("aria-pressed", String(v.id === state.selectedVehicleId));
     const title = document.createElement("span"); title.textContent = v.name;
-    const meta = document.createElement("span"); meta.className = "vehicle-meta"; meta.textContent = v.kind + " · " + formatDistance(v.startMeters + v.trackedMeters, v.unit) + " " + v.unit;
+    const meta = document.createElement("span"); meta.className = "vehicle-meta"; meta.textContent = v.kind + " · " + formatDistance(odometerMeters(v), v.unit) + " " + v.unit;
     select.append(title, meta);
     select.addEventListener("click", () => {
       if (switchVehicle(v.id)) closeMenu();
@@ -448,7 +454,14 @@ function openVehicleForm(id = null) {
   $("start-input").value = "0";
   $("vehicle-unit").value = v?.unit ?? DEFAULT_UNIT;
   $("form-distance-unit").textContent = $("vehicle-unit").value;
-  $("start-note").textContent = "Your current vehicle odometer reading. It cannot be changed after adding the vehicle.";
+  $("start-note").textContent = "New GPS distance is added to this starting reading. The total can be corrected later.";
+  editorUnit = v?.unit ?? DEFAULT_UNIT; odometerEdited=false;
+  $("odometer-edit-field").hidden=!v;
+  $("odometer-edit-input").disabled=!v || (tracking && state.selectedVehicleId===v.id);
+  $("odometer-edit-input").value=v?Number(toDistance(odometerMeters(v),editorUnit).toFixed(6)):"";
+  $("edit-distance-unit").textContent=editorUnit;
+  $("odometer-edit-note").textContent=tracking && v?.id===state.selectedVehicleId
+    ?"Pause GPS before correcting the odometer.":"Enter the actual vehicle reading to include untracked mileage. Recorded trip statistics stay unchanged.";
   $("form-error").hidden = true; $("delete-vehicle").hidden = !v;
   $("vehicle-dialog").showModal();
 }
@@ -480,7 +493,18 @@ document.addEventListener("focusin", e => {
 document.addEventListener("keydown", e => {
   if (e.key === "Escape" && !$("vehicle-dropdown").hidden) { e.preventDefault(); closeVehicleDropdown(); }
 });
-$("vehicle-unit").addEventListener("change", e => { $("form-distance-unit").textContent = e.target.value; });
+$("vehicle-unit").addEventListener("change", e => {
+  const nextUnit=e.target.value;
+  $("form-distance-unit").textContent=nextUnit; $("edit-distance-unit").textContent=nextUnit;
+  const v=state.vehicles.find(item=>item.id===editingId);
+  if(v) {
+    const reading=$("odometer-edit-input").valueAsNumber;
+    const meters=odometerEdited?fromDistance(reading,editorUnit):odometerMeters(v);
+    if(Number.isFinite(meters)) $("odometer-edit-input").value=Number(toDistance(meters,nextUnit).toFixed(6));
+  }
+  editorUnit=nextUnit;
+});
+$("odometer-edit-input").addEventListener("input",()=>{odometerEdited=true;});
 $("add-vehicle").addEventListener("click", () => { closeMenu(); openVehicleForm(); });
 document.querySelectorAll("[data-close]").forEach(button => button.addEventListener("click", () => $(button.dataset.close).close()));
 $("confirm-cancel").addEventListener("click", () => { confirmCallback = null; $("confirm-dialog").close(); });
@@ -496,7 +520,23 @@ $("vehicle-form").addEventListener("submit", e => {
     if (editingId) {
       const original = state.vehicles.find(v => v.id === editingId);
       if (!original) throw new Error("Vehicle no longer exists.");
-      if (!commit(updateVehicle(state, editingId, { name: draft.name, kind, unit: draft.unit }))) throw new Error("Unable to save vehicle.");
+      const id=editingId, reading=odometerEdited?fromDistance($("odometer-edit-input").valueAsNumber,draft.unit):null;
+      const changes={name:draft.name,kind,unit:draft.unit};
+      if (reading!==null) {
+        if(tracking && state.selectedVehicleId===id) throw new Error("Pause GPS before correcting the odometer.");
+        // Validate now and again on confirmation, in case local data changed.
+        setOdometer(state,id,reading);
+        askConfirm("UPDATE ODOMETER", "Set "+original.name+" to "+formatDistance(reading,draft.unit)+" "+draft.unit+"? This changes total mileage and service distance, not recorded trip statistics.", "Update", ()=>{
+          try {
+            if(tracking && state.selectedVehicleId===id) throw new Error("Pause GPS before correcting the odometer.");
+            const next=setOdometer(updateVehicle(state,id,changes),id,reading);
+            if(!commit(next)) throw new Error("Unable to save vehicle.");
+            $("vehicle-dialog").close();render();
+          } catch(err) { $("form-error").textContent=err.message; $("form-error").hidden=false; }
+        });
+        return;
+      }
+      if (!commit(updateVehicle(state,id,changes))) throw new Error("Unable to save vehicle.");
     } else {
       if (tracking) stopGPS("standby", "Vehicle changed. Start GPS to record this vehicle.");
       if (!commit(addVehicle(state, draft))) throw new Error("Unable to save vehicle.");
@@ -521,7 +561,7 @@ $("delete-vehicle").addEventListener("click", () => {
 function openMaintenance() {
   const v=activeVehicle(state); if (!v || storageBlocked) return;
   maintenanceVehicleId=v.id; markMaintenanceServiced=false; closeMenu();
-  const m=v.maintenance ?? emptyReminder(v.startMeters+v.trackedMeters);
+  const m=v.maintenance ?? emptyReminder(odometerMeters(v));
   $("maintenance-vehicle").textContent=v.name;
   $("maintenance-unit").textContent=$("maintenance-odo-unit").textContent=selectedUnit();
   $("maintenance-enabled").checked=m.enabled; $("maintenance-fields").hidden=!m.enabled;
@@ -534,8 +574,8 @@ function openMaintenance() {
   $("maintenance-date").value=m.intervalMonths>0||m.intervalDays>0?m.lastServiceDate:"";
   $("maintenance-date").max=localDate();
   $("maintenance-odo").value=m.distanceIntervalMeters>0?formatInput(m.lastServiceMeters):"";
-  $("maintenance-odo").max=formatInput(v.startMeters+v.trackedMeters);
-  $("maintenance-current").textContent="Current odometer: "+formatDistance(v.startMeters+v.trackedMeters)+" "+selectedUnit()+" · "+(v.runTimeMs/HOUR_MS).toFixed(2)+" recorded hours";
+  $("maintenance-odo").max=formatInput(odometerMeters(v));
+  $("maintenance-current").textContent="Current odometer: "+formatDistance(odometerMeters(v))+" "+selectedUnit()+" · "+(v.runTimeMs/HOUR_MS).toFixed(2)+" recorded hours";
   updateMaintenanceFields(); updateMaintenanceNotificationUI();
   $("maintenance-error").hidden=true; $("maintenance-dialog").showModal();
 }
@@ -558,6 +598,7 @@ $("maintenance-months").addEventListener("input",()=>{ legacyMaintenanceDays=0; 
 $("maintenance-remove-legacy").addEventListener("click",()=>{ legacyMaintenanceDays=0; renderLegacyMaintenance(); updateMaintenanceFields(); });
 $("maintenance-settings").addEventListener("click",openMaintenance);
 $("maintenance-badge").addEventListener("click",openMaintenance);
+$("maintenance-indicator").addEventListener("click",openMaintenance);
 $("maintenance-enabled").addEventListener("change",updateMaintenanceFields);
 for (const id of ["maintenance-distance","maintenance-hours"]) $(id).addEventListener("input",updateMaintenanceFields);
 $("maintenance-notifications").addEventListener("click",()=>void enableMaintenanceNotifications());
@@ -567,8 +608,8 @@ $("maintenance-service").addEventListener("click",()=>{
   askConfirm("MARK SERVICED","Set the last service date to today and the distance and runtime baselines to their current readings? Save the reminder to confirm.","Mark serviced",()=>{
     const current=state.vehicles.find(item=>item.id===maintenanceVehicleId); if(!current) return;
     markMaintenanceServiced=true;
-    $("maintenance-date").value=localDate(); $("maintenance-odo").value=formatInput(current.startMeters+current.trackedMeters);
-    $("maintenance-odo").max=formatInput(current.startMeters+current.trackedMeters);
+    $("maintenance-date").value=localDate(); $("maintenance-odo").value=formatInput(odometerMeters(current));
+    $("maintenance-odo").max=formatInput(odometerMeters(current));
     $("maintenance-run-odo").value=current.runTimeMs/HOUR_MS;
   });
 });

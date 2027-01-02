@@ -1,5 +1,7 @@
 const DAY_MS = 86400000;
 export const HOUR_MS = 3600000;
+// Manual corrections are kept separate from GPS-recorded mileage and stats.
+export const odometerMeters = vehicle => vehicle.startMeters + vehicle.trackedMeters + (vehicle.manualAdjustmentMeters ?? 0);
 export function localDate(date = new Date()) {
   return [date.getFullYear(), String(date.getMonth() + 1).padStart(2,"0"), String(date.getDate()).padStart(2,"0")].join("-");
 }
@@ -41,13 +43,20 @@ export function validateReminder(reminder, odometerMeters, today = localDate(), 
 export function reminderStatus(vehicle, today = localDate()) {
   const m = vehicle?.maintenance;
   if (!m?.enabled) return null;
-  const odo = vehicle.startMeters + vehicle.trackedMeters;
+  const odo = odometerMeters(vehicle);
   const remainingMeters = m.distanceIntervalMeters > 0 ? m.lastServiceMeters + m.distanceIntervalMeters - odo : null;
   const dueDate = m.intervalMonths > 0 ? monthDueDate(m.lastServiceDate, m.intervalMonths) : null;
   const remainingDays = dueDate ? Math.floor((dateMillis(dueDate) - dateMillis(today)) / DAY_MS)
     : m.intervalDays > 0 ? m.intervalDays - Math.floor((dateMillis(today) - dateMillis(m.lastServiceDate)) / DAY_MS) : null;
   const remainingRunMs = m.runIntervalMs > 0 ? m.lastServiceRunMs + m.runIntervalMs - vehicle.runTimeMs : null;
-  return { remainingMeters, remainingDays, dueDate, remainingRunMs, due: [remainingMeters, remainingDays, remainingRunMs].some(value => value !== null && value <= 0) };
+  const due = [remainingMeters, remainingDays, remainingRunMs].some(value => value !== null && value <= 0);
+  const intervalDays = dueDate ? (dateMillis(dueDate) - dateMillis(m.lastServiceDate)) / DAY_MS : m.intervalDays;
+  const soon = !due && (
+    remainingMeters !== null && remainingMeters <= m.distanceIntervalMeters * .1 ||
+    remainingRunMs !== null && remainingRunMs <= m.runIntervalMs * .1 ||
+    remainingDays !== null && remainingDays <= Math.max(1, Math.ceil(intervalDays * .1))
+  );
+  return { remainingMeters, remainingDays, dueDate, remainingRunMs, due, soon };
 }
 
 // Normalize an editor draft. Only active reminders use their associated
@@ -56,7 +65,7 @@ export function reminderFromDraft(vehicle, draft, today = localDate()) {
   const previous = vehicle.maintenance;
   if (!draft.enabled) return { ...previous, enabled: false };
   const { distanceIntervalMeters, intervalMonths, intervalDays, runIntervalMs } = draft;
-  const odo = vehicle.startMeters + vehicle.trackedMeters;
+  const odo = odometerMeters(vehicle);
   const reminder = {
     enabled: true, distanceIntervalMeters, intervalMonths, intervalDays, runIntervalMs,
     lastServiceMeters: distanceIntervalMeters > 0 ? draft.lastServiceMeters ?? odo : previous.lastServiceMeters,

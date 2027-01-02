@@ -1,8 +1,8 @@
-import { fromDistance } from "./tracker.js?v=63c0717719945c94";
-import { emptyReminder, validateReminder } from "./maintenance.js?v=63c0717719945c94";
+import { fromDistance } from "./tracker.js?v=11348213071b8de6";
+import { emptyReminder, validateReminder, odometerMeters } from "./maintenance.js?v=11348213071b8de6";
 
 export const STORAGE_KEY = "fwd.speedometer.v1";
-export const SCHEMA_VERSION = 4;
+export const SCHEMA_VERSION = 5;
 export const vehicleKinds = ["Car", "Motorcycle", "Van", "Other"];
 export const DEFAULT_UNIT = "mi";
 export const STAT_KEYS = ["tripA", "tripB", "lifetime"];
@@ -21,7 +21,7 @@ export function makeVehicle({ name, kind = "Car", start = 0, unit = DEFAULT_UNIT
   if (!trimmed || trimmed.length > 40 || !vehicleKinds.includes(kind) || !nonnegative(start) || !["km", "mi"].includes(unit)) throw new Error("Enter a name and a valid starting odometer.");
   const startMeters = fromDistance(start, unit);
   if (!nonnegative(startMeters)) throw new Error("Starting odometer is too large.");
-  return { id, name: trimmed, kind, unit, startMeters, trackedMeters: 0, runTimeMs: 0, tripA: emptyStats(), tripB: emptyStats(), lifetime: emptyStats(), maintenance: emptyReminder(startMeters), createdAt: iso(), updatedAt: iso() };
+  return { id, name: trimmed, kind, unit, startMeters, trackedMeters: 0, manualAdjustmentMeters: 0, runTimeMs: 0, tripA: emptyStats(), tripB: emptyStats(), lifetime: emptyStats(), maintenance: emptyReminder(startMeters), createdAt: iso(), updatedAt: iso() };
 }
 export function emptyState() {
   return { schemaVersion: SCHEMA_VERSION, selectedVehicleId: null, roadLookup: false, motionEnabled: true, theme: "system", vehicles: [] };
@@ -38,7 +38,7 @@ export function validateState(state) {
   for (const v of state.vehicles) {
     if (!v || typeof v.id !== "string" || ids.has(v.id) || typeof v.name !== "string" || !v.name.trim()
       || v.name.length > 40 || !vehicleKinds.includes(v.kind) || !["km", "mi"].includes(v.unit) || ![v.startMeters, v.trackedMeters, v.runTimeMs].every(nonnegative)
-      || !Number.isFinite(v.startMeters + v.trackedMeters) || !STAT_KEYS.every(key => validStats(v[key])) || !validateReminder(v.maintenance, v.startMeters + v.trackedMeters, undefined, v.runTimeMs)) throw new Error("Invalid vehicle data.");
+      || !Number.isFinite(v.manualAdjustmentMeters) || !nonnegative(odometerMeters(v)) || !STAT_KEYS.every(key => validStats(v[key])) || !validateReminder(v.maintenance, odometerMeters(v), undefined, v.runTimeMs)) throw new Error("Invalid vehicle data.");
     ids.add(v.id);
   }
   if (state.selectedVehicleId !== null && !ids.has(state.selectedVehicleId)) throw new Error("Invalid selected vehicle.");
@@ -65,11 +65,11 @@ export function migrateState(state) {
     state = { ...rest, schemaVersion: 4, vehicles: state.vehicles.map(v => ({ ...v, unit })) };
   }
   if (state?.schemaVersion === 4 && Array.isArray(state.vehicles)) {
-    state = { ...state, vehicles: state.vehicles.map(v => {
+    state = { ...state, schemaVersion: 5, vehicles: state.vehicles.map(v => {
       if (!v || !v.maintenance) return v;
       // Older backups can only establish a lower bound from surviving driving counters.
       const runTimeMs = Object.hasOwn(v, "runTimeMs") ? v.runTimeMs : Math.max(...STAT_KEYS.map(key => v[key]?.drivingMs ?? 0));
-      return { ...v, runTimeMs, maintenance: { intervalMonths: 0, runIntervalMs: 0, lastServiceRunMs: runTimeMs, ...v.maintenance } };
+      return { manualAdjustmentMeters: 0, ...v, runTimeMs, maintenance: { intervalMonths: 0, runIntervalMs: 0, lastServiceRunMs: runTimeMs, ...v.maintenance } };
     }) };
   }
   return state;
@@ -93,6 +93,15 @@ export function updateVehicle(state, id, changes) {
   if (!state.vehicles.some(v => v.id === id)) throw new Error("Vehicle does not exist.");
   if (Object.hasOwn(changes, "startMeters")) throw new Error("Starting odometer cannot be changed after adding a vehicle.");
   return validateState({ ...state, vehicles: state.vehicles.map(v => v.id === id ? { ...v, ...changes, updatedAt: iso() } : v) });
+}
+export function setOdometer(state, id, readingMeters) {
+  const v = state.vehicles.find(v => v.id === id);
+  if (!v) throw new Error("Vehicle does not exist.");
+  if (!nonnegative(readingMeters)) throw new Error("Enter a valid odometer reading.");
+  // Do not erase a recorded service reading. The owner can edit the service
+  // baseline separately if it was also incorrect.
+  if (readingMeters < v.maintenance.lastServiceMeters - .01) throw new Error("The reading cannot be below the last service odometer. Review the maintenance reminder first.");
+  return updateVehicle(state, id, { manualAdjustmentMeters: readingMeters - (v.startMeters + v.trackedMeters) });
 }
 export function recordSample(state, id, { meters = 0, drivingMs = 0, runMs = drivingMs, speed = null }) {
   if (![meters, drivingMs, runMs].every(nonnegative) || runMs < drivingMs || (speed !== null && !nonnegative(speed))) throw new Error("Invalid tracking sample.");
