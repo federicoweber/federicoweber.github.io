@@ -1,5 +1,5 @@
-import { fromDistance } from "./tracker.js?v=75795e9a244000fc";
-import { emptyReminder, validateReminder } from "./maintenance.js?v=75795e9a244000fc";
+import { fromDistance } from "./tracker.js?v=41b408990b86d892";
+import { emptyReminder, validateReminder } from "./maintenance.js?v=41b408990b86d892";
 
 export const STORAGE_KEY = "fwd.speedometer.v1";
 export const SCHEMA_VERSION = 4;
@@ -21,7 +21,7 @@ export function makeVehicle({ name, kind = "Car", start = 0, unit = DEFAULT_UNIT
   if (!trimmed || trimmed.length > 40 || !vehicleKinds.includes(kind) || !nonnegative(start) || !["km", "mi"].includes(unit)) throw new Error("Enter a name and a valid starting odometer.");
   const startMeters = fromDistance(start, unit);
   if (!nonnegative(startMeters)) throw new Error("Starting odometer is too large.");
-  return { id, name: trimmed, kind, unit, startMeters, trackedMeters: 0, tripA: emptyStats(), tripB: emptyStats(), lifetime: emptyStats(), maintenance: emptyReminder(startMeters), createdAt: iso(), updatedAt: iso() };
+  return { id, name: trimmed, kind, unit, startMeters, trackedMeters: 0, runTimeMs: 0, tripA: emptyStats(), tripB: emptyStats(), lifetime: emptyStats(), maintenance: emptyReminder(startMeters), createdAt: iso(), updatedAt: iso() };
 }
 export function emptyState() {
   return { schemaVersion: SCHEMA_VERSION, selectedVehicleId: null, roadLookup: false, motionEnabled: true, theme: "system", vehicles: [] };
@@ -37,8 +37,8 @@ export function validateState(state) {
   const ids = new Set();
   for (const v of state.vehicles) {
     if (!v || typeof v.id !== "string" || ids.has(v.id) || typeof v.name !== "string" || !v.name.trim()
-      || v.name.length > 40 || !vehicleKinds.includes(v.kind) || !["km", "mi"].includes(v.unit) || ![v.startMeters, v.trackedMeters].every(nonnegative)
-      || !Number.isFinite(v.startMeters + v.trackedMeters) || !STAT_KEYS.every(key => validStats(v[key])) || !validateReminder(v.maintenance, v.startMeters + v.trackedMeters)) throw new Error("Invalid vehicle data.");
+      || v.name.length > 40 || !vehicleKinds.includes(v.kind) || !["km", "mi"].includes(v.unit) || ![v.startMeters, v.trackedMeters, v.runTimeMs].every(nonnegative)
+      || !Number.isFinite(v.startMeters + v.trackedMeters) || !STAT_KEYS.every(key => validStats(v[key])) || !validateReminder(v.maintenance, v.startMeters + v.trackedMeters, undefined, v.runTimeMs)) throw new Error("Invalid vehicle data.");
     ids.add(v.id);
   }
   if (state.selectedVehicleId !== null && !ids.has(state.selectedVehicleId)) throw new Error("Invalid selected vehicle.");
@@ -64,6 +64,14 @@ export function migrateState(state) {
     const { unit, ...rest } = state;
     state = { ...rest, schemaVersion: 4, vehicles: state.vehicles.map(v => ({ ...v, unit })) };
   }
+  if (state?.schemaVersion === 4 && Array.isArray(state.vehicles)) {
+    state = { ...state, vehicles: state.vehicles.map(v => {
+      if (!v || !v.maintenance) return v;
+      // Older backups can only establish a lower bound from surviving driving counters.
+      const runTimeMs = Object.hasOwn(v, "runTimeMs") ? v.runTimeMs : Math.max(...STAT_KEYS.map(key => v[key]?.drivingMs ?? 0));
+      return { ...v, runTimeMs, maintenance: { intervalMonths: 0, runIntervalMs: 0, lastServiceRunMs: runTimeMs, ...v.maintenance } };
+    }) };
+  }
   return state;
 }
 export function loadState(storage) {
@@ -86,11 +94,11 @@ export function updateVehicle(state, id, changes) {
   if (Object.hasOwn(changes, "startMeters")) throw new Error("Starting odometer cannot be changed after adding a vehicle.");
   return validateState({ ...state, vehicles: state.vehicles.map(v => v.id === id ? { ...v, ...changes, updatedAt: iso() } : v) });
 }
-export function recordSample(state, id, { meters = 0, drivingMs = 0, speed = null }) {
-  if (![meters, drivingMs].every(nonnegative) || (speed !== null && !nonnegative(speed))) throw new Error("Invalid tracking sample.");
+export function recordSample(state, id, { meters = 0, drivingMs = 0, runMs = drivingMs, speed = null }) {
+  if (![meters, drivingMs, runMs].every(nonnegative) || runMs < drivingMs || (speed !== null && !nonnegative(speed))) throw new Error("Invalid tracking sample.");
   const v = state.vehicles.find(v => v.id === id);
   if (!v) throw new Error("Vehicle does not exist.");
-  const changes = { trackedMeters: v.trackedMeters + meters };
+  const changes = { trackedMeters: v.trackedMeters + meters, runTimeMs: v.runTimeMs + runMs };
   for (const key of STAT_KEYS) {
     const stats = v[key];
     changes[key] = { ...stats, distanceMeters: stats.distanceMeters + meters, drivingMs: stats.drivingMs + drivingMs,

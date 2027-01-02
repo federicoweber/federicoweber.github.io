@@ -282,7 +282,7 @@ class GPSTracker {
   reset() { this.previous = null; this.anchor = null; this.previousSpeed = null; }
 
   ingest(fix, now = Date.now()) {
-    const result = (status, speed = null, meters = 0, drivingMs = 0) => ({ status, speed, meters, drivingMs });
+    const result = (status, speed = null, meters = 0, drivingMs = 0, runMs = 0) => ({ status, speed, meters, drivingMs, runMs });
     if (!validFix(fix) || now - fix.timestamp > TRACKING.maxAgeMs || fix.timestamp - now > 2000) {
       this.reset();
       return result("stale");
@@ -327,19 +327,20 @@ class GPSTracker {
     if (stationary) {
       // A stopped receiver can wander around a point; never accrue drift.
       this.anchor = fix;
-      return result("locked", 0, 0, drivingMs);
+      return result("locked", 0, 0, drivingMs, elapsed * 1000);
     }
     if (reliableMovement && speed > 0 && duration > 0 && distance <= TRACKING.maxSpeedMps * duration) {
       this.anchor = fix;
-      return result("locked", speed, distance, drivingMs);
+      return result("locked", speed, distance, drivingMs, elapsed * 1000);
     }
     // Refresh a genuinely stationary anchor rather than combining old drift.
     if (anchorElapsed > 12 && anchorDistance < threshold && speed === 0) this.anchor = fix;
-    return result("locked", speed, 0, drivingMs);
+    return result("locked", speed, 0, drivingMs, elapsed * 1000);
   }
 }
 
 const DAY_MS = 86400000;
+const HOUR_MS = 3600000;
 function localDate(date = new Date()) {
   return [date.getFullYear(), String(date.getMonth() + 1).padStart(2,"0"), String(date.getDate()).padStart(2,"0")].join("-");
 }
@@ -348,24 +349,46 @@ function dateMillis(value) {
   const result = Date.parse(value + "T00:00:00Z");
   return Number.isFinite(result) && new Date(result).toISOString().slice(0,10) === value ? result : NaN;
 }
-function emptyReminder(odometerMeters = 0, today = localDate()) {
-  return { enabled: false, distanceIntervalMeters: 0, intervalDays: 0, lastServiceMeters: odometerMeters, lastServiceDate: today };
+// Calendar months, not fixed 30-day blocks. Clamp to the last day of the
+// destination month (January 31 + one month = February 28/29).
+function monthDueDate(value, months) {
+  if (!Number.isFinite(dateMillis(value)) || !Number.isInteger(months) || months < 0 || months > 1200) return null;
+  const date = new Date(dateMillis(value));
+  const day = date.getUTCDate();
+  date.setUTCDate(1);
+  date.setUTCMonth(date.getUTCMonth() + months + 1, 0);
+  date.setUTCDate(Math.min(day, date.getUTCDate()));
+  return date.toISOString().slice(0,10);
 }
-function validateReminder(reminder, odometerMeters, today = localDate()) {
-  return !!reminder && typeof reminder.enabled === "boolean"
+function emptyReminder(odometerMeters = 0, today = localDate(), runTimeMs = 0) {
+  return { enabled: false, distanceIntervalMeters: 0, intervalDays: 0, intervalMonths: 0, runIntervalMs: 0, lastServiceMeters: odometerMeters, lastServiceDate: today, lastServiceRunMs: runTimeMs };
+}
+function validateReminder(reminder, odometerMeters, today = localDate(), runTimeMs = 0) {
+  if (!reminder) return false;
+  const months = reminder.intervalMonths === undefined ? 0 : reminder.intervalMonths;
+  const hours = reminder.runIntervalMs === undefined ? 0 : reminder.runIntervalMs;
+  const serviceRun = reminder.lastServiceRunMs === undefined ? 0 : reminder.lastServiceRunMs;
+  return typeof reminder.enabled === "boolean"
     && Number.isFinite(reminder.distanceIntervalMeters) && reminder.distanceIntervalMeters >= 0
     && Number.isInteger(reminder.intervalDays) && reminder.intervalDays >= 0
+    && Number.isInteger(months) && months >= 0 && months <= 1200 && !(months > 0 && reminder.intervalDays > 0)
+    && Number.isFinite(hours) && hours >= 0
+    && Number.isFinite(serviceRun) && serviceRun >= 0 && serviceRun <= runTimeMs + 1
     && Number.isFinite(reminder.lastServiceMeters) && reminder.lastServiceMeters >= 0 && reminder.lastServiceMeters <= odometerMeters + .01
     && Number.isFinite(dateMillis(reminder.lastServiceDate))
-    && (!reminder.enabled || reminder.distanceIntervalMeters > 0 || reminder.intervalDays > 0);
+    && (months === 0 || Number.isFinite(dateMillis(monthDueDate(reminder.lastServiceDate, months))))
+    && (!reminder.enabled || reminder.distanceIntervalMeters > 0 || reminder.intervalDays > 0 || months > 0 || hours > 0);
 }
 function reminderStatus(vehicle, today = localDate()) {
   const m = vehicle?.maintenance;
   if (!m?.enabled) return null;
   const odo = vehicle.startMeters + vehicle.trackedMeters;
   const remainingMeters = m.distanceIntervalMeters > 0 ? m.lastServiceMeters + m.distanceIntervalMeters - odo : null;
-  const remainingDays = m.intervalDays > 0 ? m.intervalDays - Math.floor((dateMillis(today) - dateMillis(m.lastServiceDate)) / DAY_MS) : null;
-  return { remainingMeters, remainingDays, due: remainingMeters !== null && remainingMeters <= 0 || remainingDays !== null && remainingDays <= 0 };
+  const dueDate = m.intervalMonths > 0 ? monthDueDate(m.lastServiceDate, m.intervalMonths) : null;
+  const remainingDays = dueDate ? Math.floor((dateMillis(dueDate) - dateMillis(today)) / DAY_MS)
+    : m.intervalDays > 0 ? m.intervalDays - Math.floor((dateMillis(today) - dateMillis(m.lastServiceDate)) / DAY_MS) : null;
+  const remainingRunMs = m.runIntervalMs > 0 ? m.lastServiceRunMs + m.runIntervalMs - vehicle.runTimeMs : null;
+  return { remainingMeters, remainingDays, dueDate, remainingRunMs, due: [remainingMeters, remainingDays, remainingRunMs].some(value => value !== null && value <= 0) };
 }
 
 // Gravity-compensated acceleration from DeviceMotionEvent. Rotation rate is
@@ -413,7 +436,7 @@ function makeVehicle({ name, kind = "Car", start = 0, unit = DEFAULT_UNIT }, id 
   if (!trimmed || trimmed.length > 40 || !vehicleKinds.includes(kind) || !nonnegative(start) || !["km", "mi"].includes(unit)) throw new Error("Enter a name and a valid starting odometer.");
   const startMeters = fromDistance(start, unit);
   if (!nonnegative(startMeters)) throw new Error("Starting odometer is too large.");
-  return { id, name: trimmed, kind, unit, startMeters, trackedMeters: 0, tripA: emptyStats(), tripB: emptyStats(), lifetime: emptyStats(), maintenance: emptyReminder(startMeters), createdAt: iso(), updatedAt: iso() };
+  return { id, name: trimmed, kind, unit, startMeters, trackedMeters: 0, runTimeMs: 0, tripA: emptyStats(), tripB: emptyStats(), lifetime: emptyStats(), maintenance: emptyReminder(startMeters), createdAt: iso(), updatedAt: iso() };
 }
 function emptyState() {
   return { schemaVersion: SCHEMA_VERSION, selectedVehicleId: null, roadLookup: false, motionEnabled: true, theme: "system", vehicles: [] };
@@ -429,8 +452,8 @@ function validateState(state) {
   const ids = new Set();
   for (const v of state.vehicles) {
     if (!v || typeof v.id !== "string" || ids.has(v.id) || typeof v.name !== "string" || !v.name.trim()
-      || v.name.length > 40 || !vehicleKinds.includes(v.kind) || !["km", "mi"].includes(v.unit) || ![v.startMeters, v.trackedMeters].every(nonnegative)
-      || !Number.isFinite(v.startMeters + v.trackedMeters) || !STAT_KEYS.every(key => validStats(v[key])) || !validateReminder(v.maintenance, v.startMeters + v.trackedMeters)) throw new Error("Invalid vehicle data.");
+      || v.name.length > 40 || !vehicleKinds.includes(v.kind) || !["km", "mi"].includes(v.unit) || ![v.startMeters, v.trackedMeters, v.runTimeMs].every(nonnegative)
+      || !Number.isFinite(v.startMeters + v.trackedMeters) || !STAT_KEYS.every(key => validStats(v[key])) || !validateReminder(v.maintenance, v.startMeters + v.trackedMeters, undefined, v.runTimeMs)) throw new Error("Invalid vehicle data.");
     ids.add(v.id);
   }
   if (state.selectedVehicleId !== null && !ids.has(state.selectedVehicleId)) throw new Error("Invalid selected vehicle.");
@@ -456,6 +479,14 @@ function migrateState(state) {
     const { unit, ...rest } = state;
     state = { ...rest, schemaVersion: 4, vehicles: state.vehicles.map(v => ({ ...v, unit })) };
   }
+  if (state?.schemaVersion === 4 && Array.isArray(state.vehicles)) {
+    state = { ...state, vehicles: state.vehicles.map(v => {
+      if (!v || !v.maintenance) return v;
+      // Older backups can only establish a lower bound from surviving driving counters.
+      const runTimeMs = Object.hasOwn(v, "runTimeMs") ? v.runTimeMs : Math.max(...STAT_KEYS.map(key => v[key]?.drivingMs ?? 0));
+      return { ...v, runTimeMs, maintenance: { intervalMonths: 0, runIntervalMs: 0, lastServiceRunMs: runTimeMs, ...v.maintenance } };
+    }) };
+  }
   return state;
 }
 function loadState(storage) {
@@ -478,11 +509,11 @@ function updateVehicle(state, id, changes) {
   if (Object.hasOwn(changes, "startMeters")) throw new Error("Starting odometer cannot be changed after adding a vehicle.");
   return validateState({ ...state, vehicles: state.vehicles.map(v => v.id === id ? { ...v, ...changes, updatedAt: iso() } : v) });
 }
-function recordSample(state, id, { meters = 0, drivingMs = 0, speed = null }) {
-  if (![meters, drivingMs].every(nonnegative) || (speed !== null && !nonnegative(speed))) throw new Error("Invalid tracking sample.");
+function recordSample(state, id, { meters = 0, drivingMs = 0, runMs = drivingMs, speed = null }) {
+  if (![meters, drivingMs, runMs].every(nonnegative) || runMs < drivingMs || (speed !== null && !nonnegative(speed))) throw new Error("Invalid tracking sample.");
   const v = state.vehicles.find(v => v.id === id);
   if (!v) throw new Error("Vehicle does not exist.");
-  const changes = { trackedMeters: v.trackedMeters + meters };
+  const changes = { trackedMeters: v.trackedMeters + meters, runTimeMs: v.runTimeMs + runMs };
   for (const key of STAT_KEYS) {
     const stats = v[key];
     changes[key] = { ...stats, distanceMeters: stats.distanceMeters + meters, drivingMs: stats.drivingMs + drivingMs,
@@ -771,7 +802,7 @@ const tracker = new GPSTracker();
 const motionTracker = new MotionTracker();
 let motionG = null, motionAt = 0, motionDisplayAt = 0, motionListening = false;
 let motionBatch = {gSampleMs:0,gIntegral:0,peakG:0};
-let maintenanceVehicleId = null;
+let maintenanceVehicleId = null, legacyMaintenanceDays = 0;
 let state = emptyState(), storageBlocked = false;
 let watchId = null, tracking = false, paused = false, generation = 0, lastFix = null, lastGoodAt = 0, speed = null;
 let gpsStatus = "standby", gpsDetail = "Add a vehicle from the menu to begin.";
@@ -879,6 +910,7 @@ function renderMaintenance(vehicle) {
   const labels = [];
   if (status.remainingMeters !== null) labels.push(formatDistance(Math.abs(status.remainingMeters)) + " " + selectedUnit() + (status.remainingMeters <= 0 ? " overdue" : " remaining"));
   if (status.remainingDays !== null) labels.push(Math.abs(status.remainingDays) + " d" + (status.remainingDays <= 0 ? " overdue" : " remaining"));
+  if (status.remainingRunMs !== null) labels.push((Math.abs(status.remainingRunMs) / HOUR_MS).toFixed(1) + " h " + (status.remainingRunMs <= 0 ? "overdue" : "remaining"));
   badge.textContent = (status.due ? "SERVICE DUE · " : "SERVICE · ") + labels.join(" / ");
 }
 function renderMotion() {
@@ -987,7 +1019,7 @@ function acceptPosition(position, id, token) {
   const v = activeVehicle(state);
   if (!v) return;
   const hasNewPeak = data.speed !== null && STAT_KEYS.some(key => v[key].topSpeedMps === null || data.speed > v[key].topSpeedMps);
-  if ((data.meters > 0 || data.drivingMs > 0 || hasNewPeak) && !commit(recordSample(state, id, data))) return;
+  if ((data.meters > 0 || data.runMs > 0 || hasNewPeak) && !commit(recordSample(state, id, data))) return;
   void updateRoad(fix);
   render();
 }
@@ -1184,31 +1216,43 @@ function openMaintenance() {
   $("maintenance-unit").textContent=$("maintenance-odo-unit").textContent=selectedUnit();
   $("maintenance-enabled").checked=m.enabled; $("maintenance-fields").hidden=!m.enabled;
   $("maintenance-distance").value=formatInput(m.distanceIntervalMeters);
-  $("maintenance-days").value=m.intervalDays;
+  $("maintenance-months").value=m.intervalMonths;
+  legacyMaintenanceDays=m.intervalDays;
+  renderLegacyMaintenance();
+  $("maintenance-hours").value=m.runIntervalMs/HOUR_MS;
+  $("maintenance-run-odo").value=m.lastServiceRunMs/HOUR_MS;
   $("maintenance-date").value=m.lastServiceDate;
   $("maintenance-date").max=localDate();
   $("maintenance-odo").value=formatInput(m.lastServiceMeters);
   $("maintenance-odo").max=formatInput(v.startMeters+v.trackedMeters);
-  $("maintenance-current").textContent="Current odometer: "+formatDistance(v.startMeters+v.trackedMeters)+" "+selectedUnit();
+  $("maintenance-current").textContent="Current odometer: "+formatDistance(v.startMeters+v.trackedMeters)+" "+selectedUnit()+" · "+(v.runTimeMs/HOUR_MS).toFixed(2)+" recorded hours";
   $("maintenance-error").hidden=true; $("maintenance-dialog").showModal();
 }
+function renderLegacyMaintenance() {
+  $("maintenance-legacy").hidden = legacyMaintenanceDays === 0;
+  $("maintenance-legacy-note").textContent = "Previous " + legacyMaintenanceDays + "-day interval retained. Set a month interval to replace it.";
+}
+$("maintenance-months").addEventListener("input",()=>{ legacyMaintenanceDays=0; renderLegacyMaintenance(); });
+$("maintenance-remove-legacy").addEventListener("click",()=>{ legacyMaintenanceDays=0; renderLegacyMaintenance(); });
 $("maintenance-settings").addEventListener("click",openMaintenance);
 $("maintenance-badge").addEventListener("click",openMaintenance);
 $("maintenance-enabled").addEventListener("change",e=>{$("maintenance-fields").hidden=!e.target.checked;});
 $("maintenance-service").addEventListener("click",()=>{
   const v=state.vehicles.find(v=>v.id===maintenanceVehicleId); if(!v) return;
-  askConfirm("MARK SERVICED","Set the last service date to today and the last service odometer to the current reading? Save the reminder to confirm.","Mark serviced",()=>{
-    $("maintenance-date").value=localDate(); $("maintenance-odo").value=formatInput(v.startMeters+v.trackedMeters);
-    $("maintenance-odo").max=formatInput(v.startMeters+v.trackedMeters);
+  askConfirm("MARK SERVICED","Set the last service date to today and the distance and runtime baselines to their current readings? Save the reminder to confirm.","Mark serviced",()=>{
+    const current=state.vehicles.find(item=>item.id===maintenanceVehicleId); if(!current) return;
+    $("maintenance-date").value=localDate(); $("maintenance-odo").value=formatInput(current.startMeters+current.trackedMeters);
+    $("maintenance-odo").max=formatInput(current.startMeters+current.trackedMeters);
+    $("maintenance-run-odo").value=current.runTimeMs/HOUR_MS;
   });
 });
 $("maintenance-form").addEventListener("submit",e=>{
   e.preventDefault();
   const v=state.vehicles.find(v=>v.id===maintenanceVehicleId); if(!v) return;
   const enabled=$("maintenance-enabled").checked, odo=v.startMeters+v.trackedMeters;
-  const m=enabled?{enabled, distanceIntervalMeters:fromDistance(Number($("maintenance-distance").value||0),selectedUnit()),intervalDays:Number($("maintenance-days").value||0),lastServiceMeters:Math.min(odo,fromDistance($("maintenance-odo").valueAsNumber,selectedUnit())),lastServiceDate:$("maintenance-date").value}:{...v.maintenance,enabled:false};
-  if(enabled && fromDistance($("maintenance-odo").valueAsNumber,selectedUnit())>odo+.01 || !validateReminder(m,odo) || m.lastServiceDate>localDate()){
-    $("maintenance-error").textContent="Enter at least one positive interval, a valid service date, and a service odometer no greater than the current odometer.";
+  const m=enabled?{enabled, distanceIntervalMeters:fromDistance(Number($("maintenance-distance").value||0),selectedUnit()),intervalMonths:Number($("maintenance-months").value||0),intervalDays:legacyMaintenanceDays,runIntervalMs:Number($("maintenance-hours").value||0)*HOUR_MS,lastServiceRunMs:$("maintenance-run-odo").valueAsNumber*HOUR_MS,lastServiceMeters:Math.min(odo,fromDistance($("maintenance-odo").valueAsNumber,selectedUnit())),lastServiceDate:$("maintenance-date").value}:{...v.maintenance,enabled:false};
+  if(enabled && fromDistance($("maintenance-odo").valueAsNumber,selectedUnit())>odo+.01 || !validateReminder(m,odo,undefined,v.runTimeMs) || m.lastServiceDate>localDate()){
+    $("maintenance-error").textContent="Enter at least one positive interval, a valid service date, and distance and hour readings no greater than the current readings.";
     $("maintenance-error").hidden=false; return;
   }
   if(commit(updateVehicle(state,v.id,{maintenance:m}))) {$("maintenance-dialog").close();render();}
@@ -1516,14 +1560,17 @@ startGPS();
     <form id="maintenance-form">
       <div class="dialog-heading"><h2 id="maintenance-title">MAINTENANCE</h2><button type="button" class="button button-ghost square" data-close="maintenance-dialog" aria-label="Close">×</button></div>
       <p id="maintenance-vehicle" class="dialog-note"></p>
+      <p id="maintenance-current" class="dialog-note"></p>
       <label class="setting-row"><span>Service reminder</span><input type="checkbox" id="maintenance-enabled"></label>
       <div id="maintenance-fields">
         <label class="form-field"><span>Distance interval (<span id="maintenance-unit">mi</span>)</span><input id="maintenance-distance" type="number" min="0" max="999999999" step="any" inputmode="decimal" placeholder="0 = disabled"></label>
-        <label class="form-field">Time interval (days)<input id="maintenance-days" type="number" min="0" max="36500" step="1" inputmode="numeric" placeholder="0 = disabled"></label>
+        <label class="form-field">Time interval (months)<input id="maintenance-months" type="number" min="0" max="1200" step="1" inputmode="numeric" placeholder="0 = disabled"></label>
+        <div id="maintenance-legacy" hidden><p id="maintenance-legacy-note" class="dialog-note"></p><button type="button" id="maintenance-remove-legacy" class="button button-ghost full">Remove old day interval</button></div>
+        <label class="form-field">Runtime interval (hours)<input id="maintenance-hours" type="number" min="0" step="any" inputmode="decimal" placeholder="0 = disabled"></label>
         <label class="form-field">Last service date<input id="maintenance-date" type="date"></label>
         <label class="form-field"><span>Odometer at last service (<span id="maintenance-odo-unit">mi</span>)</span><input id="maintenance-odo" type="number" min="0" step="any" inputmode="decimal"></label>
-        <p class="dialog-note">The reminder becomes due when either enabled interval is reached. Set either interval to zero to disable it.</p>
-        <p id="maintenance-current" class="dialog-note"></p>
+        <label class="form-field">Recorded hours at last service<input id="maintenance-run-odo" type="number" min="0" step="any" inputmode="decimal"></label>
+        <p class="dialog-note">Runtime estimates active GPS recording time, including stops with a GPS fix. It does not measure engine ignition. Service is due when any enabled interval is reached. Set an interval to zero to disable it.</p>
         <button type="button" class="button button-ghost full" id="maintenance-service">Mark serviced today</button>
       </div>
       <p id="maintenance-error" class="error-text" role="alert" hidden></p>

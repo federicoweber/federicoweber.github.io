@@ -1,5 +1,5 @@
 // Static app shell only. Do not cache road data or GPS coordinates.
-const REVISION = "75795e9a244000fc";
+const REVISION = "41b408990b86d892";
 const CACHE_PREFIX = "fwd-odometer:" + self.registration.scope + ":";
 const CACHE = CACHE_PREFIX + REVISION;
 const versioned = path => new URL(path + (REVISION === "dev-v1" ? "" : "?v=" + REVISION), self.registration.scope).href;

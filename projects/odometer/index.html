@@ -3,15 +3,15 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=contain">
-  <meta name="fwd-release" content="75795e9a244000fc">
+  <meta name="fwd-release" content="41b408990b86d892">
   <meta name="theme-color" content="#6e6a63">
   <meta name="description" content="A local-first GPS speedometer and multi-vehicle odometer.">
   <title>Odometer — FWD</title>
   <link rel="manifest" href="./manifest.webmanifest">
   <link rel="icon" href="./assets/icon-192.png">
   <link rel="apple-touch-icon" href="./assets/icon-192.png">
-  <link rel="stylesheet" href="./style.css?v=75795e9a244000fc">
-  <script type="module" src="./main.js?v=75795e9a244000fc"></script>
+  <link rel="stylesheet" href="./style.css?v=41b408990b86d892">
+  <script type="module" src="./main.js?v=41b408990b86d892"></script>
 </head>
 <body>
   <div id="app">
@@ -140,14 +140,17 @@
     <form id="maintenance-form">
       <div class="dialog-heading"><h2 id="maintenance-title">MAINTENANCE</h2><button type="button" class="button button-ghost square" data-close="maintenance-dialog" aria-label="Close">×</button></div>
       <p id="maintenance-vehicle" class="dialog-note"></p>
+      <p id="maintenance-current" class="dialog-note"></p>
       <label class="setting-row"><span>Service reminder</span><input type="checkbox" id="maintenance-enabled"></label>
       <div id="maintenance-fields">
         <label class="form-field"><span>Distance interval (<span id="maintenance-unit">mi</span>)</span><input id="maintenance-distance" type="number" min="0" max="999999999" step="any" inputmode="decimal" placeholder="0 = disabled"></label>
-        <label class="form-field">Time interval (days)<input id="maintenance-days" type="number" min="0" max="36500" step="1" inputmode="numeric" placeholder="0 = disabled"></label>
+        <label class="form-field">Time interval (months)<input id="maintenance-months" type="number" min="0" max="1200" step="1" inputmode="numeric" placeholder="0 = disabled"></label>
+        <div id="maintenance-legacy" hidden><p id="maintenance-legacy-note" class="dialog-note"></p><button type="button" id="maintenance-remove-legacy" class="button button-ghost full">Remove old day interval</button></div>
+        <label class="form-field">Runtime interval (hours)<input id="maintenance-hours" type="number" min="0" step="any" inputmode="decimal" placeholder="0 = disabled"></label>
         <label class="form-field">Last service date<input id="maintenance-date" type="date"></label>
         <label class="form-field"><span>Odometer at last service (<span id="maintenance-odo-unit">mi</span>)</span><input id="maintenance-odo" type="number" min="0" step="any" inputmode="decimal"></label>
-        <p class="dialog-note">The reminder becomes due when either enabled interval is reached. Set either interval to zero to disable it.</p>
-        <p id="maintenance-current" class="dialog-note"></p>
+        <label class="form-field">Recorded hours at last service<input id="maintenance-run-odo" type="number" min="0" step="any" inputmode="decimal"></label>
+        <p class="dialog-note">Runtime estimates active GPS recording time, including stops with a GPS fix. It does not measure engine ignition. Service is due when any enabled interval is reached. Set an interval to zero to disable it.</p>
         <button type="button" class="button button-ghost full" id="maintenance-service">Mark serviced today</button>
       </div>
       <p id="maintenance-error" class="error-text" role="alert" hidden></p>

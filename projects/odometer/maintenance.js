@@ -1,4 +1,5 @@
 const DAY_MS = 86400000;
+export const HOUR_MS = 3600000;
 export function localDate(date = new Date()) {
   return [date.getFullYear(), String(date.getMonth() + 1).padStart(2,"0"), String(date.getDate()).padStart(2,"0")].join("-");
 }
@@ -7,22 +8,44 @@ export function dateMillis(value) {
   const result = Date.parse(value + "T00:00:00Z");
   return Number.isFinite(result) && new Date(result).toISOString().slice(0,10) === value ? result : NaN;
 }
-export function emptyReminder(odometerMeters = 0, today = localDate()) {
-  return { enabled: false, distanceIntervalMeters: 0, intervalDays: 0, lastServiceMeters: odometerMeters, lastServiceDate: today };
+// Calendar months, not fixed 30-day blocks. Clamp to the last day of the
+// destination month (January 31 + one month = February 28/29).
+export function monthDueDate(value, months) {
+  if (!Number.isFinite(dateMillis(value)) || !Number.isInteger(months) || months < 0 || months > 1200) return null;
+  const date = new Date(dateMillis(value));
+  const day = date.getUTCDate();
+  date.setUTCDate(1);
+  date.setUTCMonth(date.getUTCMonth() + months + 1, 0);
+  date.setUTCDate(Math.min(day, date.getUTCDate()));
+  return date.toISOString().slice(0,10);
 }
-export function validateReminder(reminder, odometerMeters, today = localDate()) {
-  return !!reminder && typeof reminder.enabled === "boolean"
+export function emptyReminder(odometerMeters = 0, today = localDate(), runTimeMs = 0) {
+  return { enabled: false, distanceIntervalMeters: 0, intervalDays: 0, intervalMonths: 0, runIntervalMs: 0, lastServiceMeters: odometerMeters, lastServiceDate: today, lastServiceRunMs: runTimeMs };
+}
+export function validateReminder(reminder, odometerMeters, today = localDate(), runTimeMs = 0) {
+  if (!reminder) return false;
+  const months = reminder.intervalMonths === undefined ? 0 : reminder.intervalMonths;
+  const hours = reminder.runIntervalMs === undefined ? 0 : reminder.runIntervalMs;
+  const serviceRun = reminder.lastServiceRunMs === undefined ? 0 : reminder.lastServiceRunMs;
+  return typeof reminder.enabled === "boolean"
     && Number.isFinite(reminder.distanceIntervalMeters) && reminder.distanceIntervalMeters >= 0
     && Number.isInteger(reminder.intervalDays) && reminder.intervalDays >= 0
+    && Number.isInteger(months) && months >= 0 && months <= 1200 && !(months > 0 && reminder.intervalDays > 0)
+    && Number.isFinite(hours) && hours >= 0
+    && Number.isFinite(serviceRun) && serviceRun >= 0 && serviceRun <= runTimeMs + 1
     && Number.isFinite(reminder.lastServiceMeters) && reminder.lastServiceMeters >= 0 && reminder.lastServiceMeters <= odometerMeters + .01
     && Number.isFinite(dateMillis(reminder.lastServiceDate))
-    && (!reminder.enabled || reminder.distanceIntervalMeters > 0 || reminder.intervalDays > 0);
+    && (months === 0 || Number.isFinite(dateMillis(monthDueDate(reminder.lastServiceDate, months))))
+    && (!reminder.enabled || reminder.distanceIntervalMeters > 0 || reminder.intervalDays > 0 || months > 0 || hours > 0);
 }
 export function reminderStatus(vehicle, today = localDate()) {
   const m = vehicle?.maintenance;
   if (!m?.enabled) return null;
   const odo = vehicle.startMeters + vehicle.trackedMeters;
   const remainingMeters = m.distanceIntervalMeters > 0 ? m.lastServiceMeters + m.distanceIntervalMeters - odo : null;
-  const remainingDays = m.intervalDays > 0 ? m.intervalDays - Math.floor((dateMillis(today) - dateMillis(m.lastServiceDate)) / DAY_MS) : null;
-  return { remainingMeters, remainingDays, due: remainingMeters !== null && remainingMeters <= 0 || remainingDays !== null && remainingDays <= 0 };
+  const dueDate = m.intervalMonths > 0 ? monthDueDate(m.lastServiceDate, m.intervalMonths) : null;
+  const remainingDays = dueDate ? Math.floor((dateMillis(dueDate) - dateMillis(today)) / DAY_MS)
+    : m.intervalDays > 0 ? m.intervalDays - Math.floor((dateMillis(today) - dateMillis(m.lastServiceDate)) / DAY_MS) : null;
+  const remainingRunMs = m.runIntervalMs > 0 ? m.lastServiceRunMs + m.runIntervalMs - vehicle.runTimeMs : null;
+  return { remainingMeters, remainingDays, dueDate, remainingRunMs, due: [remainingMeters, remainingDays, remainingRunMs].some(value => value !== null && value <= 0) };
 }

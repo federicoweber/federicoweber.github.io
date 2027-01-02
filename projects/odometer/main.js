@@ -1,18 +1,18 @@
-import { GPSTracker, toFix, toDistance, fromDistance, toSpeed, distanceBetween, TRACKING } from "./tracker.js?v=75795e9a244000fc";
-import { activeVehicle, addVehicle, averageG, averageSpeed, emptyState, exportData, importData, loadState, makeVehicle, recordMotion, recordSample, resetStats, saveState, selectVehicle, STAT_KEYS, STORAGE_KEY, DEFAULT_UNIT, updateVehicle } from "./store.js?v=75795e9a244000fc";
-import { lookupRoadArea, matchRoad, ROAD_AREA_RADIUS, LOOKUP_INTERVAL_MS, parseSpeedLimit, parseSpeedLimitMps, roadStillCurrent, speedSeverity } from "./road.js?v=75795e9a244000fc";
+import { GPSTracker, toFix, toDistance, fromDistance, toSpeed, distanceBetween, TRACKING } from "./tracker.js?v=41b408990b86d892";
+import { activeVehicle, addVehicle, averageG, averageSpeed, emptyState, exportData, importData, loadState, makeVehicle, recordMotion, recordSample, resetStats, saveState, selectVehicle, STAT_KEYS, STORAGE_KEY, DEFAULT_UNIT, updateVehicle } from "./store.js?v=41b408990b86d892";
+import { lookupRoadArea, matchRoad, ROAD_AREA_RADIUS, LOOKUP_INTERVAL_MS, parseSpeedLimit, parseSpeedLimitMps, roadStillCurrent, speedSeverity } from "./road.js?v=41b408990b86d892";
 
-import { emptyReminder, localDate, validateReminder, reminderStatus } from "./maintenance.js?v=75795e9a244000fc";
-import { drawMiniMap } from "./minimap.js?v=75795e9a244000fc";
-import { MotionTracker } from "./motion.js?v=75795e9a244000fc";
-import { viewportDimensions, PANELS, wrapPanel, readPanel, savePanel } from "./viewport.js?v=75795e9a244000fc";
+import { emptyReminder, localDate, validateReminder, reminderStatus, HOUR_MS } from "./maintenance.js?v=41b408990b86d892";
+import { drawMiniMap } from "./minimap.js?v=41b408990b86d892";
+import { MotionTracker } from "./motion.js?v=41b408990b86d892";
+import { viewportDimensions, PANELS, wrapPanel, readPanel, savePanel } from "./viewport.js?v=41b408990b86d892";
 
 const $ = id => document.getElementById(id);
 const tracker = new GPSTracker();
 const motionTracker = new MotionTracker();
 let motionG = null, motionAt = 0, motionDisplayAt = 0, motionListening = false;
 let motionBatch = {gSampleMs:0,gIntegral:0,peakG:0};
-let maintenanceVehicleId = null;
+let maintenanceVehicleId = null, legacyMaintenanceDays = 0;
 let state = emptyState(), storageBlocked = false;
 let watchId = null, tracking = false, paused = false, generation = 0, lastFix = null, lastGoodAt = 0, speed = null;
 let gpsStatus = "standby", gpsDetail = "Add a vehicle from the menu to begin.";
@@ -120,6 +120,7 @@ function renderMaintenance(vehicle) {
   const labels = [];
   if (status.remainingMeters !== null) labels.push(formatDistance(Math.abs(status.remainingMeters)) + " " + selectedUnit() + (status.remainingMeters <= 0 ? " overdue" : " remaining"));
   if (status.remainingDays !== null) labels.push(Math.abs(status.remainingDays) + " d" + (status.remainingDays <= 0 ? " overdue" : " remaining"));
+  if (status.remainingRunMs !== null) labels.push((Math.abs(status.remainingRunMs) / HOUR_MS).toFixed(1) + " h " + (status.remainingRunMs <= 0 ? "overdue" : "remaining"));
   badge.textContent = (status.due ? "SERVICE DUE · " : "SERVICE · ") + labels.join(" / ");
 }
 function renderMotion() {
@@ -269,7 +270,7 @@ function acceptPosition(position, id, token) {
   const v = activeVehicle(state);
   if (!v) return;
   const hasNewPeak = data.speed !== null && STAT_KEYS.some(key => v[key].topSpeedMps === null || data.speed > v[key].topSpeedMps);
-  if ((data.meters > 0 || data.drivingMs > 0 || hasNewPeak) && !commit(recordSample(state, id, data))) return;
+  if ((data.meters > 0 || data.runMs > 0 || hasNewPeak) && !commit(recordSample(state, id, data))) return;
   void updateRoad(fix);
   render();
 }
@@ -466,31 +467,43 @@ function openMaintenance() {
   $("maintenance-unit").textContent=$("maintenance-odo-unit").textContent=selectedUnit();
   $("maintenance-enabled").checked=m.enabled; $("maintenance-fields").hidden=!m.enabled;
   $("maintenance-distance").value=formatInput(m.distanceIntervalMeters);
-  $("maintenance-days").value=m.intervalDays;
+  $("maintenance-months").value=m.intervalMonths;
+  legacyMaintenanceDays=m.intervalDays;
+  renderLegacyMaintenance();
+  $("maintenance-hours").value=m.runIntervalMs/HOUR_MS;
+  $("maintenance-run-odo").value=m.lastServiceRunMs/HOUR_MS;
   $("maintenance-date").value=m.lastServiceDate;
   $("maintenance-date").max=localDate();
   $("maintenance-odo").value=formatInput(m.lastServiceMeters);
   $("maintenance-odo").max=formatInput(v.startMeters+v.trackedMeters);
-  $("maintenance-current").textContent="Current odometer: "+formatDistance(v.startMeters+v.trackedMeters)+" "+selectedUnit();
+  $("maintenance-current").textContent="Current odometer: "+formatDistance(v.startMeters+v.trackedMeters)+" "+selectedUnit()+" · "+(v.runTimeMs/HOUR_MS).toFixed(2)+" recorded hours";
   $("maintenance-error").hidden=true; $("maintenance-dialog").showModal();
 }
+function renderLegacyMaintenance() {
+  $("maintenance-legacy").hidden = legacyMaintenanceDays === 0;
+  $("maintenance-legacy-note").textContent = "Previous " + legacyMaintenanceDays + "-day interval retained. Set a month interval to replace it.";
+}
+$("maintenance-months").addEventListener("input",()=>{ legacyMaintenanceDays=0; renderLegacyMaintenance(); });
+$("maintenance-remove-legacy").addEventListener("click",()=>{ legacyMaintenanceDays=0; renderLegacyMaintenance(); });
 $("maintenance-settings").addEventListener("click",openMaintenance);
 $("maintenance-badge").addEventListener("click",openMaintenance);
 $("maintenance-enabled").addEventListener("change",e=>{$("maintenance-fields").hidden=!e.target.checked;});
 $("maintenance-service").addEventListener("click",()=>{
   const v=state.vehicles.find(v=>v.id===maintenanceVehicleId); if(!v) return;
-  askConfirm("MARK SERVICED","Set the last service date to today and the last service odometer to the current reading? Save the reminder to confirm.","Mark serviced",()=>{
-    $("maintenance-date").value=localDate(); $("maintenance-odo").value=formatInput(v.startMeters+v.trackedMeters);
-    $("maintenance-odo").max=formatInput(v.startMeters+v.trackedMeters);
+  askConfirm("MARK SERVICED","Set the last service date to today and the distance and runtime baselines to their current readings? Save the reminder to confirm.","Mark serviced",()=>{
+    const current=state.vehicles.find(item=>item.id===maintenanceVehicleId); if(!current) return;
+    $("maintenance-date").value=localDate(); $("maintenance-odo").value=formatInput(current.startMeters+current.trackedMeters);
+    $("maintenance-odo").max=formatInput(current.startMeters+current.trackedMeters);
+    $("maintenance-run-odo").value=current.runTimeMs/HOUR_MS;
   });
 });
 $("maintenance-form").addEventListener("submit",e=>{
   e.preventDefault();
   const v=state.vehicles.find(v=>v.id===maintenanceVehicleId); if(!v) return;
   const enabled=$("maintenance-enabled").checked, odo=v.startMeters+v.trackedMeters;
-  const m=enabled?{enabled, distanceIntervalMeters:fromDistance(Number($("maintenance-distance").value||0),selectedUnit()),intervalDays:Number($("maintenance-days").value||0),lastServiceMeters:Math.min(odo,fromDistance($("maintenance-odo").valueAsNumber,selectedUnit())),lastServiceDate:$("maintenance-date").value}:{...v.maintenance,enabled:false};
-  if(enabled && fromDistance($("maintenance-odo").valueAsNumber,selectedUnit())>odo+.01 || !validateReminder(m,odo) || m.lastServiceDate>localDate()){
-    $("maintenance-error").textContent="Enter at least one positive interval, a valid service date, and a service odometer no greater than the current odometer.";
+  const m=enabled?{enabled, distanceIntervalMeters:fromDistance(Number($("maintenance-distance").value||0),selectedUnit()),intervalMonths:Number($("maintenance-months").value||0),intervalDays:legacyMaintenanceDays,runIntervalMs:Number($("maintenance-hours").value||0)*HOUR_MS,lastServiceRunMs:$("maintenance-run-odo").valueAsNumber*HOUR_MS,lastServiceMeters:Math.min(odo,fromDistance($("maintenance-odo").valueAsNumber,selectedUnit())),lastServiceDate:$("maintenance-date").value}:{...v.maintenance,enabled:false};
+  if(enabled && fromDistance($("maintenance-odo").valueAsNumber,selectedUnit())>odo+.01 || !validateReminder(m,odo,undefined,v.runTimeMs) || m.lastServiceDate>localDate()){
+    $("maintenance-error").textContent="Enter at least one positive interval, a valid service date, and distance and hour readings no greater than the current readings.";
     $("maintenance-error").hidden=false; return;
   }
   if(commit(updateVehicle(state,v.id,{maintenance:m}))) {$("maintenance-dialog").close();render();}

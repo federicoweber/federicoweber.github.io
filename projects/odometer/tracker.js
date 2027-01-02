@@ -37,7 +37,7 @@ export class GPSTracker {
   reset() { this.previous = null; this.anchor = null; this.previousSpeed = null; }
 
   ingest(fix, now = Date.now()) {
-    const result = (status, speed = null, meters = 0, drivingMs = 0) => ({ status, speed, meters, drivingMs });
+    const result = (status, speed = null, meters = 0, drivingMs = 0, runMs = 0) => ({ status, speed, meters, drivingMs, runMs });
     if (!validFix(fix) || now - fix.timestamp > TRACKING.maxAgeMs || fix.timestamp - now > 2000) {
       this.reset();
       return result("stale");
@@ -82,14 +82,14 @@ export class GPSTracker {
     if (stationary) {
       // A stopped receiver can wander around a point; never accrue drift.
       this.anchor = fix;
-      return result("locked", 0, 0, drivingMs);
+      return result("locked", 0, 0, drivingMs, elapsed * 1000);
     }
     if (reliableMovement && speed > 0 && duration > 0 && distance <= TRACKING.maxSpeedMps * duration) {
       this.anchor = fix;
-      return result("locked", speed, distance, drivingMs);
+      return result("locked", speed, distance, drivingMs, elapsed * 1000);
     }
     // Refresh a genuinely stationary anchor rather than combining old drift.
     if (anchorElapsed > 12 && anchorDistance < threshold && speed === 0) this.anchor = fix;
-    return result("locked", speed, 0, drivingMs);
+    return result("locked", speed, 0, drivingMs, elapsed * 1000);
   }
 }
