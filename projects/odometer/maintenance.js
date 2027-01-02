@@ -49,3 +49,38 @@ export function reminderStatus(vehicle, today = localDate()) {
   const remainingRunMs = m.runIntervalMs > 0 ? m.lastServiceRunMs + m.runIntervalMs - vehicle.runTimeMs : null;
   return { remainingMeters, remainingDays, dueDate, remainingRunMs, due: [remainingMeters, remainingDays, remainingRunMs].some(value => value !== null && value <= 0) };
 }
+
+// Normalize an editor draft. Only active reminders use their associated
+// baseline. A missing active baseline starts at the current reading/date.
+export function reminderFromDraft(vehicle, draft, today = localDate()) {
+  const previous = vehicle.maintenance;
+  if (!draft.enabled) return { ...previous, enabled: false };
+  const { distanceIntervalMeters, intervalMonths, intervalDays, runIntervalMs } = draft;
+  const odo = vehicle.startMeters + vehicle.trackedMeters;
+  const reminder = {
+    enabled: true, distanceIntervalMeters, intervalMonths, intervalDays, runIntervalMs,
+    lastServiceMeters: distanceIntervalMeters > 0 ? draft.lastServiceMeters ?? odo : previous.lastServiceMeters,
+    lastServiceDate: intervalMonths > 0 || intervalDays > 0 ? draft.lastServiceDate || today : previous.lastServiceDate,
+    lastServiceRunMs: runIntervalMs > 0 ? draft.lastServiceRunMs ?? vehicle.runTimeMs : previous.lastServiceRunMs
+  };
+  if (draft.markServiced) {
+    reminder.lastServiceMeters = odo; reminder.lastServiceDate = today; reminder.lastServiceRunMs = vehicle.runTimeMs;
+  }
+  if (!validateReminder(reminder, odo, today, vehicle.runTimeMs) || reminder.lastServiceDate > today) throw new Error("Enter at least one positive interval, and valid last-service readings for the intervals you use.");
+  return reminder;
+}
+export function maintenanceCycle(vehicle) {
+  const m = vehicle.maintenance;
+  if (!m?.enabled) return null;
+  return JSON.stringify([m.distanceIntervalMeters, m.intervalMonths, m.intervalDays, m.runIntervalMs,
+    m.distanceIntervalMeters > 0 ? m.lastServiceMeters : null,
+    m.intervalMonths > 0 || m.intervalDays > 0 ? m.lastServiceDate : null,
+    m.runIntervalMs > 0 ? m.lastServiceRunMs : null]);
+}
+export function maintenanceAlerts(vehicles, sent, today = localDate()) {
+  return vehicles.flatMap(v => {
+    const cycle = maintenanceCycle(v);
+    if (!cycle || !reminderStatus(v,today)?.due || sent[v.id] === cycle) return [];
+    return [{ id: v.id, name: v.name, cycle }];
+  });
+}

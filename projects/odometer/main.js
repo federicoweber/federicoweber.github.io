@@ -1,18 +1,18 @@
-import { GPSTracker, toFix, toDistance, fromDistance, toSpeed, distanceBetween, TRACKING } from "./tracker.js?v=41b408990b86d892";
-import { activeVehicle, addVehicle, averageG, averageSpeed, emptyState, exportData, importData, loadState, makeVehicle, recordMotion, recordSample, resetStats, saveState, selectVehicle, STAT_KEYS, STORAGE_KEY, DEFAULT_UNIT, updateVehicle } from "./store.js?v=41b408990b86d892";
-import { lookupRoadArea, matchRoad, ROAD_AREA_RADIUS, LOOKUP_INTERVAL_MS, parseSpeedLimit, parseSpeedLimitMps, roadStillCurrent, speedSeverity } from "./road.js?v=41b408990b86d892";
+import { GPSTracker, toFix, toDistance, fromDistance, toSpeed, distanceBetween, TRACKING } from "./tracker.js?v=63c0717719945c94";
+import { activeVehicle, addVehicle, averageG, averageSpeed, emptyState, exportData, importData, loadState, makeVehicle, recordMotion, recordSample, resetStats, saveState, selectVehicle, STAT_KEYS, STORAGE_KEY, DEFAULT_UNIT, updateVehicle } from "./store.js?v=63c0717719945c94";
+import { lookupRoadArea, matchRoad, ROAD_AREA_RADIUS, LOOKUP_INTERVAL_MS, parseSpeedLimit, parseSpeedLimitMps, roadStillCurrent, speedSeverity } from "./road.js?v=63c0717719945c94";
 
-import { emptyReminder, localDate, validateReminder, reminderStatus, HOUR_MS } from "./maintenance.js?v=41b408990b86d892";
-import { drawMiniMap } from "./minimap.js?v=41b408990b86d892";
-import { MotionTracker } from "./motion.js?v=41b408990b86d892";
-import { viewportDimensions, PANELS, wrapPanel, readPanel, savePanel } from "./viewport.js?v=41b408990b86d892";
+import { emptyReminder, localDate, reminderStatus, HOUR_MS, reminderFromDraft, maintenanceCycle, maintenanceAlerts } from "./maintenance.js?v=63c0717719945c94";
+import { drawMiniMap } from "./minimap.js?v=63c0717719945c94";
+import { MotionTracker } from "./motion.js?v=63c0717719945c94";
+import { viewportDimensions, PANELS, wrapPanel, readPanel, savePanel } from "./viewport.js?v=63c0717719945c94";
 
 const $ = id => document.getElementById(id);
 const tracker = new GPSTracker();
 const motionTracker = new MotionTracker();
 let motionG = null, motionAt = 0, motionDisplayAt = 0, motionListening = false;
 let motionBatch = {gSampleMs:0,gIntegral:0,peakG:0};
-let maintenanceVehicleId = null, legacyMaintenanceDays = 0;
+let maintenanceVehicleId = null, legacyMaintenanceDays = 0, markMaintenanceServiced = false;
 let state = emptyState(), storageBlocked = false;
 let watchId = null, tracking = false, paused = false, generation = 0, lastFix = null, lastGoodAt = 0, speed = null;
 let gpsStatus = "standby", gpsDetail = "Add a vehicle from the menu to begin.";
@@ -123,6 +123,65 @@ function renderMaintenance(vehicle) {
   if (status.remainingRunMs !== null) labels.push((Math.abs(status.remainingRunMs) / HOUR_MS).toFixed(1) + " h " + (status.remainingRunMs <= 0 ? "overdue" : "remaining"));
   badge.textContent = (status.due ? "SERVICE DUE · " : "SERVICE · ") + labels.join(" / ");
 }
+const MAINTENANCE_ALERT_KEY = "fwd.maintenance.alerts.v1";
+const maintenanceNotificationSupported = isSecureContext && "Notification" in window && "serviceWorker" in navigator;
+let maintenanceNotificationBusy = false;
+function readMaintenanceAlerts() {
+  try { return Object.assign(Object.create(null),JSON.parse(localStorage.getItem(MAINTENANCE_ALERT_KEY) || "{}")); }
+  catch { return Object.create(null); }
+}
+function updateMaintenanceNotificationUI() {
+  const permission = maintenanceNotificationSupported ? Notification.permission : "unavailable";
+  $("maintenance-notifications").disabled = permission !== "default";
+  $("maintenance-notifications").textContent = permission === "granted" ? "Notifications enabled" : "Enable notifications";
+  $("maintenance-notification-status").textContent = ({
+    unavailable:"System notifications are unavailable here. On iPhone, install Odometer to the Home Screen. In-app reminders still work.",
+    denied:"Notifications are blocked. On iPhone, install Odometer to the Home Screen and check notification permissions in Settings.",
+    granted:"Service alerts appear while Odometer is running. Closed web apps cannot schedule offline notifications.",
+    default:"Allow device notifications for service reminders while Odometer is running."
+  })[permission];
+}
+async function checkMaintenanceNotifications() {
+  if (!maintenanceNotificationSupported || Notification.permission !== "granted" || maintenanceNotificationBusy || storageBlocked) return;
+  const sent = readMaintenanceAlerts();
+  const active = new Map(state.vehicles.map(v=>[v.id,maintenanceCycle(v)]));
+  const obsolete = Object.keys(sent).filter(id => !active.get(id) || active.get(id) !== sent[id]);
+  const alerts = maintenanceAlerts(state.vehicles,sent);
+  if (!obsolete.length && !alerts.length) return;
+  maintenanceNotificationBusy = true;
+  try {
+    const reg = await navigator.serviceWorker.getRegistration();
+    if (!reg?.active) return;
+    for (const id of obsolete) {
+      // Dismiss a stale delivered alert after servicing, disabling or deleting.
+      if (typeof reg.getNotifications === "function") {
+        for (const n of await reg.getNotifications({tag:"fwd-maintenance:"+id})) n.close();
+      }
+      delete sent[id];
+    }
+    for (const alert of alerts) {
+      const v=state.vehicles.find(item=>item.id===alert.id);
+      if (!v || maintenanceCycle(v)!==alert.cycle || !reminderStatus(v)?.due) continue;
+      // Check again immediately before display in case another open tab sent it.
+      if (readMaintenanceAlerts()[alert.id]===alert.cycle) continue;
+      await reg.showNotification("Service due · "+v.name,{
+        body:"A maintenance interval has been reached. Open Odometer to review the reminder.",
+        tag:"fwd-maintenance:"+alert.id, icon:new URL("./assets/icon-192.png",document.baseURI).href
+      });
+      sent[alert.id]=alert.cycle;
+      localStorage.setItem(MAINTENANCE_ALERT_KEY,JSON.stringify(sent));
+    }
+    localStorage.setItem(MAINTENANCE_ALERT_KEY,JSON.stringify(sent));
+  } catch { /* The in-app due indicator remains available if OS delivery fails. */ }
+  finally { maintenanceNotificationBusy=false; }
+}
+async function enableMaintenanceNotifications() {
+  if (maintenanceNotificationSupported && Notification.permission==="default") {
+    try { await Notification.requestPermission(); } catch {}
+  }
+  updateMaintenanceNotificationUI();
+  void checkMaintenanceNotifications();
+}
 function renderMotion() {
   $("g-value").textContent = motionG !== null && Date.now() - motionAt < 1500 ? motionG.toFixed(2) : "—";
 }
@@ -131,7 +190,7 @@ function render() {
   setTheme(state.theme);
   $("vehicle-name").textContent = v ? v.name : "Select vehicle";
   $("vehicle-name").title = v?.name ?? "Select vehicle";
-  renderMaintenance(v); renderMotion();
+  renderMaintenance(v); renderMotion(); void checkMaintenanceNotifications();
   $("speed-display-unit").textContent = speedUnit();
   $("distance-unit").textContent = selectedUnit().toUpperCase();
   $("odometer-value").textContent = v ? formatDistance(v.startMeters + v.trackedMeters) : "—";
@@ -461,37 +520,53 @@ $("delete-vehicle").addEventListener("click", () => {
 });
 function openMaintenance() {
   const v=activeVehicle(state); if (!v || storageBlocked) return;
-  maintenanceVehicleId=v.id; closeMenu();
+  maintenanceVehicleId=v.id; markMaintenanceServiced=false; closeMenu();
   const m=v.maintenance ?? emptyReminder(v.startMeters+v.trackedMeters);
   $("maintenance-vehicle").textContent=v.name;
   $("maintenance-unit").textContent=$("maintenance-odo-unit").textContent=selectedUnit();
   $("maintenance-enabled").checked=m.enabled; $("maintenance-fields").hidden=!m.enabled;
-  $("maintenance-distance").value=formatInput(m.distanceIntervalMeters);
-  $("maintenance-months").value=m.intervalMonths;
+  $("maintenance-distance").value=m.distanceIntervalMeters>0?formatInput(m.distanceIntervalMeters):"";
+  $("maintenance-months").value=m.intervalMonths||"";
   legacyMaintenanceDays=m.intervalDays;
   renderLegacyMaintenance();
-  $("maintenance-hours").value=m.runIntervalMs/HOUR_MS;
-  $("maintenance-run-odo").value=m.lastServiceRunMs/HOUR_MS;
-  $("maintenance-date").value=m.lastServiceDate;
+  $("maintenance-hours").value=m.runIntervalMs>0?m.runIntervalMs/HOUR_MS:"";
+  $("maintenance-run-odo").value=m.runIntervalMs>0?m.lastServiceRunMs/HOUR_MS:"";
+  $("maintenance-date").value=m.intervalMonths>0||m.intervalDays>0?m.lastServiceDate:"";
   $("maintenance-date").max=localDate();
-  $("maintenance-odo").value=formatInput(m.lastServiceMeters);
+  $("maintenance-odo").value=m.distanceIntervalMeters>0?formatInput(m.lastServiceMeters):"";
   $("maintenance-odo").max=formatInput(v.startMeters+v.trackedMeters);
   $("maintenance-current").textContent="Current odometer: "+formatDistance(v.startMeters+v.trackedMeters)+" "+selectedUnit()+" · "+(v.runTimeMs/HOUR_MS).toFixed(2)+" recorded hours";
+  updateMaintenanceFields(); updateMaintenanceNotificationUI();
   $("maintenance-error").hidden=true; $("maintenance-dialog").showModal();
+}
+function updateMaintenanceFields() {
+  const enabled=$("maintenance-enabled").checked;
+  $("maintenance-fields").hidden=!enabled;
+  for (const id of ["maintenance-distance","maintenance-months","maintenance-hours"]) $(id).disabled=!enabled;
+  const pairs=[
+    ["maintenance-odo-field","maintenance-odo",Number($("maintenance-distance").value)>0],
+    ["maintenance-date-field","maintenance-date",Number($("maintenance-months").value)>0||legacyMaintenanceDays>0],
+    ["maintenance-run-field","maintenance-run-odo",Number($("maintenance-hours").value)>0]
+  ];
+  for (const [field,input,on] of pairs) { $(field).hidden=!enabled||!on; $(input).disabled=!enabled||!on; }
 }
 function renderLegacyMaintenance() {
   $("maintenance-legacy").hidden = legacyMaintenanceDays === 0;
   $("maintenance-legacy-note").textContent = "Previous " + legacyMaintenanceDays + "-day interval retained. Set a month interval to replace it.";
 }
-$("maintenance-months").addEventListener("input",()=>{ legacyMaintenanceDays=0; renderLegacyMaintenance(); });
-$("maintenance-remove-legacy").addEventListener("click",()=>{ legacyMaintenanceDays=0; renderLegacyMaintenance(); });
+$("maintenance-months").addEventListener("input",()=>{ legacyMaintenanceDays=0; renderLegacyMaintenance(); updateMaintenanceFields(); });
+$("maintenance-remove-legacy").addEventListener("click",()=>{ legacyMaintenanceDays=0; renderLegacyMaintenance(); updateMaintenanceFields(); });
 $("maintenance-settings").addEventListener("click",openMaintenance);
 $("maintenance-badge").addEventListener("click",openMaintenance);
-$("maintenance-enabled").addEventListener("change",e=>{$("maintenance-fields").hidden=!e.target.checked;});
+$("maintenance-enabled").addEventListener("change",updateMaintenanceFields);
+for (const id of ["maintenance-distance","maintenance-hours"]) $(id).addEventListener("input",updateMaintenanceFields);
+$("maintenance-notifications").addEventListener("click",()=>void enableMaintenanceNotifications());
+for (const id of ["maintenance-date","maintenance-odo","maintenance-run-odo"]) $(id).addEventListener("input",()=>{markMaintenanceServiced=false;});
 $("maintenance-service").addEventListener("click",()=>{
   const v=state.vehicles.find(v=>v.id===maintenanceVehicleId); if(!v) return;
   askConfirm("MARK SERVICED","Set the last service date to today and the distance and runtime baselines to their current readings? Save the reminder to confirm.","Mark serviced",()=>{
     const current=state.vehicles.find(item=>item.id===maintenanceVehicleId); if(!current) return;
+    markMaintenanceServiced=true;
     $("maintenance-date").value=localDate(); $("maintenance-odo").value=formatInput(current.startMeters+current.trackedMeters);
     $("maintenance-odo").max=formatInput(current.startMeters+current.trackedMeters);
     $("maintenance-run-odo").value=current.runTimeMs/HOUR_MS;
@@ -500,13 +575,25 @@ $("maintenance-service").addEventListener("click",()=>{
 $("maintenance-form").addEventListener("submit",e=>{
   e.preventDefault();
   const v=state.vehicles.find(v=>v.id===maintenanceVehicleId); if(!v) return;
-  const enabled=$("maintenance-enabled").checked, odo=v.startMeters+v.trackedMeters;
-  const m=enabled?{enabled, distanceIntervalMeters:fromDistance(Number($("maintenance-distance").value||0),selectedUnit()),intervalMonths:Number($("maintenance-months").value||0),intervalDays:legacyMaintenanceDays,runIntervalMs:Number($("maintenance-hours").value||0)*HOUR_MS,lastServiceRunMs:$("maintenance-run-odo").valueAsNumber*HOUR_MS,lastServiceMeters:Math.min(odo,fromDistance($("maintenance-odo").valueAsNumber,selectedUnit())),lastServiceDate:$("maintenance-date").value}:{...v.maintenance,enabled:false};
-  if(enabled && fromDistance($("maintenance-odo").valueAsNumber,selectedUnit())>odo+.01 || !validateReminder(m,odo,undefined,v.runTimeMs) || m.lastServiceDate>localDate()){
-    $("maintenance-error").textContent="Enter at least one positive interval, a valid service date, and distance and hour readings no greater than the current readings.";
-    $("maintenance-error").hidden=false; return;
+  try {
+    const enabled=$("maintenance-enabled").checked;
+    const optional=(id,convert=x=>x)=>$(id).value===""?null:convert($(id).valueAsNumber);
+    const m=reminderFromDraft(v,{
+      enabled, distanceIntervalMeters:fromDistance(Number($("maintenance-distance").value||0),v.unit),
+      intervalMonths:Number($("maintenance-months").value||0),intervalDays:legacyMaintenanceDays,
+      runIntervalMs:Number($("maintenance-hours").value||0)*HOUR_MS,
+      lastServiceRunMs:optional("maintenance-run-odo",x=>x*HOUR_MS),
+      lastServiceMeters:optional("maintenance-odo",x=>fromDistance(x,v.unit)),
+      lastServiceDate:$("maintenance-date").value,markServiced:markMaintenanceServiced
+    });
+    if(commit(updateVehicle(state,v.id,{maintenance:m}))) {
+      if(enabled) void enableMaintenanceNotifications();
+      $("maintenance-dialog").close();render();
+    }
+  } catch(err) {
+    $("maintenance-error").textContent=err.message;
+    $("maintenance-error").hidden=false;
   }
-  if(commit(updateVehicle(state,v.id,{maintenance:m}))) {$("maintenance-dialog").close();render();}
 });
 $("tracking-button").addEventListener("click", () => {
   if (!activeVehicle(state)) return;
@@ -558,6 +645,7 @@ document.addEventListener("visibilitychange", () => {
   // The browser may suspend GPS. Never bridge hidden time as distance.
   if (document.hidden && tracking) stopGPS("paused", "GPS paused while app was hidden. Tap Resume GPS to continue.");
   else if (tracking) void requestWakeLock();
+  if (!document.hidden) { updateMaintenanceNotificationUI(); void checkMaintenanceNotifications(); }
 });
 window.addEventListener("storage", e => {
   if (e.key !== STORAGE_KEY && e.key !== null) return;
@@ -566,7 +654,7 @@ window.addEventListener("storage", e => {
   catch { storageBlocked = true; showNotice("Vehicle data changed to an invalid format in another tab. Existing data has not been overwritten."); render(); }
 });
 setInterval(() => {
-  if (!tracking) { renderMaintenance(activeVehicle(state)); return; }
+  if (!tracking) { renderMaintenance(activeVehicle(state)); void checkMaintenanceNotifications(); return; }
   renderMotion();
   if (lastGoodAt && Date.now() - lastGoodAt > TRACKING.maxAgeMs) {
     gpsStatus = "stale"; gpsDetail = "GPS fix lost. Distance not recorded."; speed = null; lastFix = null; tracker.reset(); lastGoodAt = 0; clearRoad(); render();

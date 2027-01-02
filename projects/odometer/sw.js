@@ -1,5 +1,5 @@
 // Static app shell only. Do not cache road data or GPS coordinates.
-const REVISION = "41b408990b86d892";
+const REVISION = "63c0717719945c94";
 const CACHE_PREFIX = "fwd-odometer:" + self.registration.scope + ":";
 const CACHE = CACHE_PREFIX + REVISION;
 const versioned = path => new URL(path + (REVISION === "dev-v1" ? "" : "?v=" + REVISION), self.registration.scope).href;
@@ -38,4 +38,15 @@ self.addEventListener("fetch",event => {
     // Allow assets from a network-delivered newer shell before its worker activates.
     event.respondWith(caches.match(event.request).then(response => response || fetch(event.request,{cache:"no-store"})));
   }
+});
+
+self.addEventListener("notificationclick", event => {
+  if (!event.notification.tag?.startsWith("fwd-maintenance:")) return;
+  event.notification.close();
+  event.waitUntil((async () => {
+    const windows = await self.clients.matchAll({type:"window",includeUncontrolled:true});
+    const existing = windows.find(client => client.url.startsWith(self.registration.scope));
+    if (existing) return existing.focus();
+    return self.clients.openWindow(self.registration.scope);
+  })());
 });
